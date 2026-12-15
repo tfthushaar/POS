@@ -1,4 +1,5 @@
-import { REGIONS } from "./regions";
+import { rescale } from "./money";
+import { REGIONS, type Region } from "./regions";
 import { courseToFire, makeLine, modsFor, orderLabel, pricingFrom, ticketsFor, uid } from "./orders";
 import { computeTotals } from "./totals";
 import type {
@@ -24,6 +25,7 @@ const uk = REGIONS.find((r) => r.code === "GB")!;
 
 export function defaultSettings(): Settings {
   return {
+    demo: true,
     businessName: "Corner Kitchen",
     address: "12 High Street, London",
     taxId: "GB 123 4567 89",
@@ -35,6 +37,10 @@ export function defaultSettings(): Settings {
     discountApprovalOver: 10,
     prepTargetMin: 15,
     coursing: true,
+    guestTables: false,
+    guestCollection: false,
+    guestAuto: false,
+    collectionMin: 20,
   };
 }
 
@@ -230,6 +236,48 @@ function rng(seed: number) {
 function quarter(ts: number): number {
   const q = 15 * 60_000;
   return Math.ceil(ts / q) * q;
+}
+
+/** A real restaurant on its first day: its own name, its manager and its tables, and nothing made up. */
+export function newRestaurant(a: {
+  name: string;
+  region: Region["code"];
+  person: string;
+  pin: string;
+  tables: number;
+  menu: "example" | "empty";
+}): { data: PosData; manager: string } {
+  const region = REGIONS.find((r) => r.code === a.region) ?? uk;
+  const { demo: _, ...base } = defaultSettings();
+  const settings: Settings = { ...base, ...region.settings, region: region.code, businessName: a.name, address: "", taxId: "", receiptFooter: region.footer };
+  const manager: Staff = { id: uid(), name: a.person, pin: a.pin, role: "manager", rate: 0 };
+  const menu = a.menu === "example" ? seedMenu() : { categories: [], items: [], modifierGroups: [] };
+  // The example is priced in pounds. Elsewhere the numbers are kept and only the decimals follow the currency.
+  for (const i of menu.items) Object.assign(i, { price: rescale(i.price, "GBP", settings.currency), stock: null });
+  for (const g of menu.modifierGroups) for (const o of g.options) o.price = rescale(o.price, "GBP", settings.currency);
+  for (const c of menu.categories) {
+    const rates = region.stationRates?.[c.station];
+    if (rates) Object.assign(c, { taxRate: rates[0], takeawayTaxRate: rates[1] });
+  }
+  return {
+    manager: manager.id,
+    data: {
+      settings,
+      ...menu,
+      tables: Array.from({ length: a.tables }, (_, i) => ({ id: uid(), name: String(i + 1), seats: 4 })),
+      staff: [manager],
+      orders: [],
+      tickets: [],
+      days: [],
+      currentDayId: null,
+      shifts: [],
+      guests: [],
+      bookings: [],
+      guestOrders: [],
+      guestCalls: [],
+      moved: {},
+    },
+  };
 }
 
 export function createSeed(now = Date.now()): PosData {
@@ -471,5 +519,8 @@ export function createSeed(now = Date.now()): PosData {
     shifts,
     guests,
     bookings,
+    guestOrders: [],
+    guestCalls: [],
+    moved: {},
   };
 }

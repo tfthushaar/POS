@@ -1,6 +1,7 @@
 // Keeps the till usable with no internet. Pages: network first, then the copy saved here.
 // Built files under /_next/static never change once published, so they come from the cache first.
-const CACHE = "pos-v1";
+// Each release registers this file under its own name, so it gets its own copies and the old ones go.
+const CACHE = `pos-${new URL(self.location.href).searchParams.get("v") || "1"}`;
 const PAGES = ["/order", "/tables", "/kitchen", "/orders", "/reports", "/setup"];
 
 self.addEventListener("install", (event) => {
@@ -57,7 +58,8 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  if (req.mode === "navigate") {
+  // Only the till's own screens. Pages for guests always come from the network.
+  if (req.mode === "navigate" && (url.pathname === "/" || PAGES.includes(url.pathname))) {
     event.respondWith(
       (async () => {
         try {

@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 import { money } from "@/lib/money";
+import { now as timeNow } from "@/lib/clock";
 import { clock, elapsedMin, plural, samePhone, uid } from "@/lib/orders";
 import { useMe, useNow, useSession } from "@/lib/session";
 import { useCurrentDay, usePos } from "@/lib/store";
@@ -195,8 +196,8 @@ function Bookings({ now }: { now: number }) {
   const covers = list.filter((b) => b.status === "booked" || b.status === "seated").reduce((s, b) => s + b.size, 0);
 
   function blank(kind: "booked" | "waiting"): Booking {
-    const at = kind === "waiting" ? Date.now() : Math.max(date + 19 * 3600_000, Math.ceil(Date.now() / 900_000) * 900_000);
-    return { id: uid(), name: "", phone: "", size: 2, at, quoteMin: kind === "waiting" ? 15 : null, tableId: null, note: "", status: kind, orderId: null, createdAt: Date.now() };
+    const at = kind === "waiting" ? timeNow() : Math.max(date + 19 * 3600_000, Math.ceil(timeNow() / 900_000) * 900_000);
+    return { id: uid(), name: "", phone: "", size: 2, at, quoteMin: kind === "waiting" ? 15 : null, tableId: null, note: "", status: kind, orderId: null, createdAt: timeNow() };
   }
 
   // Every way of seating a booking passes through here, so none can skip the open-day check.
@@ -430,7 +431,7 @@ function BookingModal({ booking, onClose, onSeat }: { booking: Booking; onClose:
             className="btn primary lg"
             disabled={!waitlist && !b.name.trim()}
             onClick={() => {
-              act.saveBooking({ ...b, name: b.name.trim(), phone: b.phone.trim(), note: b.note.trim() });
+              act.saveBooking({ ...b, name: b.name.trim(), phone: b.phone.trim(), note: b.note.trim() }, booking);
               toast(waitlist ? "Added to the waitlist" : "Booking saved");
               onClose();
             }}
@@ -443,7 +444,7 @@ function BookingModal({ booking, onClose, onSeat }: { booking: Booking; onClose:
                 className="btn"
                 onClick={() => {
                   // Keep any edits made here before seating.
-                  act.saveBooking({ ...b, name: b.name.trim(), phone: b.phone.trim(), note: b.note.trim() });
+                  act.saveBooking({ ...b, name: b.name.trim(), phone: b.phone.trim(), note: b.note.trim() }, booking);
                   onSeat(b);
                 }}
               >

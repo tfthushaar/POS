@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import type { ReadOrderRequest, ReadOrderResult, SpokenOrderResult } from "./ai-types";
 import { readOrderText } from "./order-text";
+import { within } from "./signal";
 
 // Browser side of the AI helpers. They are only shown when the server says AI is switched on.
 
@@ -40,7 +41,7 @@ export function warmAi() {
 }
 
 async function post<T>(path: string, init: RequestInit, timeoutMs: number): Promise<T> {
-  const res = await fetch(path, { method: "POST", signal: AbortSignal.timeout(timeoutMs), ...init }).catch((e: unknown) => {
+  const res = await fetch(path, { method: "POST", signal: within(timeoutMs), ...init }).catch((e: unknown) => {
     throw new Error(e instanceof Error && e.name === "TimeoutError" ? "That took too long." : "No internet connection.");
   });
   const data = (await res.json().catch(() => ({}))) as T & { error?: string };

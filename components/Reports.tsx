@@ -1,15 +1,16 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { downloadCsv } from "@/lib/csv";
+import { filedDay, filedDays, useLink, type DayRef } from "@/lib/engine";
 import { currencyExponent, money, toMinor } from "@/lib/money";
 import { clock, orderLabel } from "@/lib/orders";
 import { dayReport, dayShifts, type DayReport } from "@/lib/report";
 import { useMe, useNow, useSession } from "@/lib/session";
 import { computeTotals, lineGross, lineUnit } from "@/lib/totals";
 import { usePos } from "@/lib/store";
-import type { Day, PayMethod, Settings } from "@/lib/types";
+import type { Day, Order, PayMethod, Settings } from "@/lib/types";
 import { approve } from "./Approval";
 import { printNode } from "./Print";
 import { Modal, Seg, toast, useFmt } from "./ui";
@@ -19,15 +20,44 @@ const METHOD: Record<PayMethod, string> = { card: "Card", cash: "Cash", upi: "UP
 export default function Reports() {
   const days = usePos((s) => s.days);
   const currentDayId = usePos((s) => s.currentDayId);
+  const orders = usePos((s) => s.orders);
+  const venue = useLink((s) => s.venue);
   const [dayId, setDayId] = useState<string | null>(currentDayId ?? days[days.length - 1]?.id ?? null);
-  const day = days.find((d) => d.id === dayId) ?? days.find((d) => d.id === currentDayId) ?? days[days.length - 1];
+  const [older, setOlder] = useState<DayRef[]>([]);
+  const [filed, setFiled] = useState<{ day: Day; orders: Order[] } | null>(null);
+
+  // Days from more than two weeks of trading ago are kept online, and fetched when someone picks one.
+  useEffect(() => {
+    if (venue) filedDays().then(setOlder, () => {});
+  }, [venue]);
+
+  const live = filed ? null : (days.find((d) => d.id === dayId) ?? days.find((d) => d.id === currentDayId) ?? days[days.length - 1]);
+  const day = filed?.day ?? live;
 
   if (!day) return <div className="page"><div className="empty">No trading days yet.</div></div>;
-  return <DayView key={day.id} day={day} days={days} onPick={setDayId} />;
+  const refs: DayRef[] = [...[...days].reverse(), ...older.filter((d) => !days.some((x) => x.id === d.id))];
+  return (
+    <DayView
+      key={day.id}
+      day={day}
+      orders={filed?.orders ?? orders}
+      days={refs}
+      onPick={(id) => {
+        if (days.some((d) => d.id === id)) {
+          setFiled(null);
+          setDayId(id);
+          return;
+        }
+        filedDay(id).then(
+          (f) => (f ? setFiled(f) : toast("That day could not be found")),
+          (e: Error) => toast(e.message),
+        );
+      }}
+    />
+  );
 }
 
-function DayView({ day, days, onPick }: { day: Day; days: Day[]; onPick: (id: string) => void }) {
-  const orders = usePos((s) => s.orders);
+function DayView({ day, orders, days, onPick }: { day: Day; orders: Order[]; days: DayRef[]; onPick: (id: string) => void }) {
   const staff = usePos((s) => s.staff);
   const categories = usePos((s) => s.categories);
   const settings = usePos((s) => s.settings);
@@ -82,7 +112,8 @@ function DayView({ day, days, onPick }: { day: Day; days: Day[]; onPick: (id: st
     downloadCsv(`hours-day-${day.number}.csv`, rows);
   }
   const live = !day.closedAt;
-  const who = (id: string | null) => staff.find((s) => s.id === id)?.name ?? "";
+  const openId = usePos((s) => s.currentDayId);
+  const who = (id: string | null) => staff.find((s) => s.id === id)?.name ?? "Former staff";
   const maxHour = Math.max(1, ...r.hours.map((h) => h.total));
 
   return (
@@ -98,9 +129,9 @@ function DayView({ day, days, onPick }: { day: Day; days: Day[]; onPick: (id: st
         <div className="row wrap">
           {days.length > 1 && (
             <select className="select" style={{ width: 160 }} value={day.id} onChange={(e) => onPick(e.target.value)}>
-              {[...days].reverse().map((d) => (
+              {days.map((d) => (
                 <option key={d.id} value={d.id}>
-                  {d.closedAt ? `Day ${d.number} · ${new Date(d.openedAt).toLocaleDateString(settings.locale)}` : "Today"}
+                  {d.id !== openId ? `Day ${d.number} · ${new Date(d.openedAt).toLocaleDateString(settings.locale)}` : "Today"}
                 </option>
               ))}
             </select>

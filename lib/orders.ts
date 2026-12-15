@@ -74,10 +74,11 @@ export function makeLine(args: {
   mods: LineMod[];
   note?: string;
   qty?: number;
+  id?: string;
 }): OrderLine {
   const { item, category, settings } = args;
   return {
-    id: uid(),
+    id: args.id ?? uid(),
     itemId: item.id,
     name: item.name,
     categoryId: item.categoryId,
@@ -153,6 +154,7 @@ export function ticketsFor(
   now: number,
   fired: number,
   coursing: boolean,
+  newId: () => string = uid,
 ): Ticket[] {
   const lines = order.lines.filter((l) => lineIds.includes(l.id));
   const round = Math.max(0, ...order.lines.map((l) => l.round)) + 1;
@@ -169,7 +171,7 @@ export function ticketsFor(
     .map(([key, ls]) => {
       const course = Number(key.split("|")[1]);
       return {
-        id: uid(),
+        id: newId(),
         orderId: order.id,
         orderNumber: order.number,
         label,

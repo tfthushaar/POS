@@ -3,7 +3,9 @@
 import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 import { money, toMajorInput, toMinor } from "@/lib/money";
+import { now } from "@/lib/clock";
 import { clock, orderLabel, samePhone, uid } from "@/lib/orders";
+import { BY_GUEST } from "@/lib/rules";
 import { useMe, useSession } from "@/lib/session";
 import { usePos } from "@/lib/store";
 import { computeTotals, lineGross } from "@/lib/totals";
@@ -39,9 +41,9 @@ function GuestsView({ tabs }: { tabs: React.ReactNode }) {
       .filter((g) => !term || g.name.toLowerCase().includes(term) || (digits.length >= 3 && g.phone.replace(/\D/g, "").includes(digits)))
       .map((g) => {
         const mine = orders.filter((o) => o.guestId === g.id && o.status === "paid");
-        const spent = mine.reduce((s, o) => s + computeTotals(o).total, 0);
-        const last = mine.reduce((m, o) => Math.max(m, o.closedAt ?? o.createdAt), 0);
-        return { g, visits: mine.length, spent, last };
+        const spent = mine.reduce((s, o) => s + computeTotals(o).total, g.past?.spent ?? 0);
+        const last = mine.reduce((m, o) => Math.max(m, o.closedAt ?? o.createdAt), g.past?.last ?? 0);
+        return { g, visits: mine.length + (g.past?.visits ?? 0), spent, last };
       })
       .sort((a, b) => b.last - a.last || a.g.name.localeCompare(b.g.name));
   }, [guests, orders, q]);
@@ -52,7 +54,7 @@ function GuestsView({ tabs }: { tabs: React.ReactNode }) {
         {tabs}
         <div className="row wrap">
           <input className="input" placeholder="Name or phone" value={q} onChange={(e) => setQ(e.target.value)} style={{ width: 220 }} />
-          <button className="btn primary" onClick={() => setEdit({ id: uid(), name: "", phone: "", allergy: "", note: "", createdAt: Date.now() })}>
+          <button className="btn primary" onClick={() => setEdit({ id: uid(), name: "", phone: "", allergy: "", note: "", createdAt: now() })}>
             Add guest
           </button>
         </div>
@@ -154,7 +156,7 @@ function GuestModal({ guest, onClose }: { guest: Guest; onClose: () => void }) {
           onClick={() => {
             const clash = usePos.getState().guests.find((x) => x.id !== g.id && g.phone.trim() && samePhone(x.phone, g.phone));
             if (clash) return toast(`${clash.name || "Another guest"} already has this number`);
-            usePos.getState().saveGuest({ ...g, name: g.name.trim(), phone: g.phone.trim(), allergy: g.allergy.trim(), note: g.note.trim() });
+            usePos.getState().saveGuest({ ...g, name: g.name.trim(), phone: g.phone.trim(), allergy: g.allergy.trim(), note: g.note.trim() }, guest);
             onClose();
           }}
         >
@@ -236,7 +238,7 @@ function OrdersView({ tabs }: { tabs: React.ReactNode }) {
                   <td className="num">{o.number}</td>
                   <td className="num mute">{clock(o.createdAt, locale)}</td>
                   <td>{orderLabel(o, tables)}</td>
-                  <td className="mute">{staff.find((s) => s.id === o.staffId)?.name}</td>
+                  <td className="mute">{o.staffId === BY_GUEST ? "Guest's phone" : staff.find((s) => s.id === o.staffId)?.name}</td>
                   <td className="right num">{items}</td>
                   <td className="right num">{money(t.total, { currency: o.pricing.currency, locale: o.pricing.locale })}</td>
                   <td>
@@ -278,7 +280,7 @@ function OrderDetail({ order, onClose }: { order: Order; onClose: () => void }) 
   const fmt = { currency: order.pricing.currency, locale: order.pricing.locale };
   const m = (n: number) => money(n, fmt);
   const t = computeTotals(order);
-  const who = (id: string | null) => staff.find((s) => s.id === id)?.name ?? "";
+  const who = (id: string | null) => (id === BY_GUEST ? "Guest's phone" : (staff.find((s) => s.id === id)?.name ?? ""));
   const refundable = t.paid + t.tip - t.refunded;
 
   return (
@@ -330,6 +332,12 @@ function OrderDetail({ order, onClose }: { order: Order; onClose: () => void }) 
             <span className="num">-{m(r.amount)}</span>
           </div>
         ))}
+        {order.status === "paid" && t.balance < 0 && (
+          <div className="total">
+            <span>Paid too much. Give this back with Refund.</span>
+            <span className="num">{m(-t.balance)}</span>
+          </div>
+        )}
         {order.voidInfo && (
           <div className="sub">
             <span>Voided · {order.voidInfo.reason} · approved by {who(order.voidInfo.approvedBy)}</span>
@@ -389,9 +397,10 @@ function RefundModal(props: {
   onDone: (amount: number, method: PayMethod, reason: string) => void;
 }) {
   const currency = props.order.pricing.currency;
-  const [value, setValue] = useState(toMajorInput(props.max, currency));
+  const over = -computeTotals(props.order).balance;
+  const [value, setValue] = useState(toMajorInput(over > 0 ? Math.min(over, props.max) : props.max, currency));
   const [method, setMethod] = useState<PayMethod>(props.order.payments[0]?.method ?? "card");
-  const [reason, setReason] = useState("Quality issue");
+  const [reason, setReason] = useState(over > 0 ? "Overcharged" : "Quality issue");
   const amount = toMinor(value, currency) ?? 0;
   const fmt = { currency, locale: props.order.pricing.locale };
   return (

@@ -8,9 +8,11 @@ interface Device {
   theme: "light" | "dark";
   kitchenSound: boolean;
   autoLockMin: number; // 0 means never
+  startDone: boolean; // the list of first steps has been put away
   setTheme(t: "light" | "dark"): void;
   setKitchenSound(v: boolean): void;
   setAutoLock(min: number): void;
+  setStartDone(v: boolean): void;
 }
 
 export const useDevice = create<Device>()(
@@ -19,9 +21,11 @@ export const useDevice = create<Device>()(
       theme: "light",
       kitchenSound: true,
       autoLockMin: 0,
+      startDone: false,
       setTheme: (theme) => set({ theme }),
       setKitchenSound: (kitchenSound) => set({ kitchenSound }),
       setAutoLock: (autoLockMin) => set({ autoLockMin }),
+      setStartDone: (startDone) => set({ startDone }),
     }),
     { name: "pos-device", storage: createJSONStorage(() => localStorage) },
   ),

@@ -128,7 +128,7 @@ export default function Kitchen() {
                 now={now}
                 locale={locale}
                 late={t.status === "new" && now - t.createdAt > target * 60_000}
-                onItem={(lineId) => act.toggleTicketItem(t.id, lineId)}
+                onItem={(lineId, done) => act.markItem(t.id, lineId, done)}
                 onBump={() => act.setTicketStatus(t.id, t.status === "new" && t.items.some((i) => !i.voided) ? "ready" : "served")}
                 onRecall={() => act.setTicketStatus(t.id, "new")}
                 onPrint={() => printNode(<KitchenSlip ticket={t} />)}
@@ -158,7 +158,7 @@ function TicketCard(props: {
   now: number;
   locale: string;
   late: boolean;
-  onItem: (lineId: string) => void;
+  onItem: (lineId: string, done: boolean) => void;
   onBump: () => void;
   onRecall: () => void;
   onPrint: () => void;
@@ -190,7 +190,7 @@ function TicketCard(props: {
             key={i.lineId}
             type="button"
             className={`kt-item${(t.status === "new" && i.done) || i.voided ? " done" : ""}`}
-            onClick={() => !i.voided && props.onItem(i.lineId)}
+            onClick={() => !i.voided && props.onItem(i.lineId, !i.done)}
             disabled={t.status !== "new"}
             style={{ cursor: t.status === "new" ? "pointer" : "default", color: "inherit" }}
           >

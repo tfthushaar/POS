@@ -1,15 +1,15 @@
 "use client";
 
-import QRCode from "qrcode";
 import { useEffect, useRef, useState } from "react";
 import { currencyExponent, money, toMajorInput, toMinor } from "@/lib/money";
 import { orderLabel } from "@/lib/orders";
 import { useMe } from "@/lib/session";
-import { usePos } from "@/lib/store";
+import { useOrder, usePos } from "@/lib/store";
 import { computeTotals, lineGross, shareOfLines } from "@/lib/totals";
 import type { PayMethod } from "@/lib/types";
 import { printNode, Receipt } from "./Print";
-import { Modal, Seg } from "./ui";
+import { QrCode } from "./QrCode";
+import { Modal, Seg, toast } from "./ui";
 
 const METHOD_LABEL: Record<PayMethod, string> = { card: "Card", cash: "Cash", upi: "UPI", other: "Other" };
 
@@ -17,15 +17,14 @@ type Split = "whole" | "equal" | "items";
 
 export default function PayModal(props: { orderId: string; onClose: () => void; onDone: () => void }) {
   const me = useMe()!;
-  const order = usePos((s) => s.orders.find((o) => o.id === props.orderId));
+  const order = useOrder(props.orderId);
   const tables = usePos((s) => s.tables);
   const settings = usePos((s) => s.settings);
   const addPayment = usePos((s) => s.addPayment);
 
   const [split, setSplit] = useState<Split>("whole");
   const [parts, setParts] = useState(2);
-  const [picked, setPicked] = useState<string[]>([]);
-  const [paidLines, setPaidLines] = useState<string[]>([]);
+  const [chosen, setPicked] = useState<string[]>([]);
   const [method, setMethod] = useState<PayMethod>(settings.paymentMethods[0] ?? "card");
   const [tipPct, setTipPct] = useState<number | "custom">(0);
   const [tipText, setTipText] = useState("");
@@ -34,6 +33,10 @@ export default function PayModal(props: { orderId: string; onClose: () => void; 
   const [lastChange, setLastChange] = useState<number | null>(null);
 
   const totals = order ? computeTotals(order) : null;
+  // Kept with the payments, so a bill half paid by item can be put down and finished later, on any device.
+  const paidLines = order?.payments.flatMap((p) => p.lineIds ?? []) ?? [];
+  // Someone may be paying for the same items on another device.
+  const picked = chosen.filter((id) => !paidLines.includes(id));
   const fmt = order ? { currency: order.pricing.currency, locale: order.pricing.locale } : { currency: "GBP", locale: "en-GB" };
   const m = (n: number) => money(n, fmt);
   const exp = 10 ** currencyExponent(fmt.currency);
@@ -62,7 +65,17 @@ export default function PayModal(props: { orderId: string; onClose: () => void; 
   const cash = method === "cash" ? toMinor(tendered || "0", fmt.currency) ?? 0 : 0;
   const change = method === "cash" && tendered ? cash - charge : 0;
 
-  if (!order || !totals) return null;
+  // Voided on another device while this was open: there is nothing left to take money for.
+  const gone = !order || order.status === "void";
+  const leave = useRef(props.onDone);
+  leave.current = props.onDone;
+  useEffect(() => {
+    if (!gone) return;
+    toast("This order was voided on another device");
+    leave.current();
+  }, [gone]);
+
+  if (!order || !totals || gone) return null;
   const finished = order.status === "paid";
 
   function take() {
@@ -74,9 +87,9 @@ export default function PayModal(props: { orderId: string; onClose: () => void; 
       tip,
       tendered: method === "cash" ? (tendered ? cash : charge) : null,
       by: me.id,
+      ...(split === "items" && amountText == null ? { lineIds: picked } : {}),
     });
     setLastChange(method === "cash" && tendered ? cash - charge : null);
-    if (split === "items") setPaidLines([...paidLines, ...picked]);
     setPicked([]);
     setAmountText(null);
     setTendered("");
@@ -306,20 +319,12 @@ export default function PayModal(props: { orderId: string; onClose: () => void; 
 }
 
 function UpiQr(props: { upiId: string; payee: string; amount: number; currency: string; note: string }) {
-  const ref = useRef<HTMLCanvasElement>(null);
+  if (!props.upiId) return <div className="note">Add a UPI ID in Setup to show a payment QR code.</div>;
   const major = (props.amount / 10 ** currencyExponent(props.currency)).toFixed(2);
   const uri = `upi://pay?pa=${encodeURIComponent(props.upiId)}&pn=${encodeURIComponent(props.payee)}&am=${major}&cu=INR&tn=${encodeURIComponent(props.note)}`;
-  useEffect(() => {
-    if (ref.current && props.upiId) {
-      void QRCode.toCanvas(ref.current, uri, { width: 180, margin: 1, color: { dark: "#000000", light: "#ffffff" } });
-    }
-  }, [uri, props.upiId]);
-  if (!props.upiId) return <div className="note">Add a UPI ID in Setup to show a payment QR code.</div>;
   return (
     <div className="col" style={{ alignItems: "center", gap: 4 }}>
-      <div className="qr">
-        <canvas ref={ref} />
-      </div>
+      <QrCode text={uri} label="UPI payment code" />
       <span className="mute small">Scan with any UPI app · {props.upiId}</span>
     </div>
   );

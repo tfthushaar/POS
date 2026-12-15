@@ -3,15 +3,19 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
+import { now } from "@/lib/clock";
 import { useDevice } from "@/lib/device";
-import { clock } from "@/lib/orders";
+import { askVenue, openWelcome, start, useLink } from "@/lib/engine";
+import { clock, plural } from "@/lib/orders";
 import { useMe, useSession } from "@/lib/session";
 import { usePos } from "@/lib/store";
 import type { Role } from "@/lib/types";
 import { ApprovalHost } from "./Approval";
 import PinPad from "./PinPad";
 import { PrintHost } from "./Print";
-import { toast, ToastHost } from "./ui";
+import { BUILD } from "@/lib/sync-types";
+import { Field, Modal, toast, ToastHost } from "./ui";
+import Welcome, { Page } from "./Welcome";
 
 const NAV: { href: string; label: string; roles: Role[] }[] = [
   { href: "/order", label: "Order", roles: ["manager", "server"] },
@@ -30,20 +34,19 @@ function within(path: string, href: string): boolean {
 }
 
 export default function Shell({ children }: { children: ReactNode }) {
-  const [ready, setReady] = useState(false);
+  const stage = useLink((s) => s.stage);
+  const ready = stage === "ready";
   const me = useMe();
   const theme = useDevice((s) => s.theme);
   const businessName = usePos((s) => s.settings.businessName);
   const pathname = usePathname();
   const router = useRouter();
 
-  // Everything lives in this browser's storage, so render nothing until it is read.
-  useEffect(() => setReady(true), []);
+  useEffect(start, []);
 
-  // Another tab or window on this device changed the data: load it.
+  // Another window on this device changed how this device is set up.
   useEffect(() => {
     const onStorage = (e: StorageEvent) => {
-      if (e.key === "pos-data") void usePos.persist.rehydrate();
       if (e.key === "pos-device") void useDevice.persist.rehydrate();
     };
     window.addEventListener("storage", onStorage);
@@ -57,10 +60,12 @@ export default function Shell({ children }: { children: ReactNode }) {
   // Lets the till open with no internet once it has been loaded here before.
   useEffect(() => {
     if (process.env.NODE_ENV === "production" && "serviceWorker" in navigator) {
-      navigator.serviceWorker.register("/sw.js").catch(() => {});
+      // Named after the release, so a new one saves fresh copies of every page.
+      navigator.serviceWorker.register(`/sw.js?v=${BUILD}`).catch(() => {});
     }
   }, []);
 
+  useUpdate(ready);
   useIdleLock(!!me && me.role !== "kitchen" && !within(pathname, "/kitchen"));
 
   const links = me ? NAV.filter((n) => n.roles.includes(me.role)) : [];
@@ -70,8 +75,6 @@ export default function Shell({ children }: { children: ReactNode }) {
     if (ready && me && !allowed && links[0]) router.replace(links[0].href);
   }, [ready, me, allowed, links, router]);
 
-  if (!ready) return null;
-
   const hosts = (
     <>
       <ApprovalHost />
@@ -79,6 +82,16 @@ export default function Shell({ children }: { children: ReactNode }) {
       <PrintHost />
     </>
   );
+  if (stage === "loading") return <div className="lock mute opening">Opening</div>;
+  if (stage === "unreachable")
+    return <Page title="Waiting for the internet" sub="This device has no saved copy of your restaurant yet, so it needs the internet once. It keeps trying by itself." />;
+  if (stage === "welcome")
+    return (
+      <>
+        <Welcome />
+        {hosts}
+      </>
+    );
   if (!me)
     return (
       <>
@@ -100,6 +113,7 @@ export default function Shell({ children }: { children: ReactNode }) {
             ))}
           </nav>
           <div className="who">
+            <LinkState />
             <span className="name mute small">
               {me.name} · {ROLE_LABEL[me.role]}
             </span>
@@ -113,6 +127,62 @@ export default function Shell({ children }: { children: ReactNode }) {
       {hosts}
     </>
   );
+}
+
+/** Says something only when there is something to know: no internet, no room left, or a new version. */
+function LinkState() {
+  const { venue, online, waiting, update, full } = useLink();
+  if (full) {
+    return (
+      <span className="tag inv" title="Link this device in Setup, Devices, or export and clear old data">
+        Storage full
+      </span>
+    );
+  }
+  if (venue && !online) {
+    return (
+      <span className="tag inv" role="status" title="Everything still works. It is sent as soon as the internet is back.">
+        {waiting ? `Offline · ${waiting} to send` : "Offline"}
+      </span>
+    );
+  }
+  if (update) {
+    return (
+      <button className="btn sm" onClick={() => location.reload()}>
+        Update
+      </button>
+    );
+  }
+  return null;
+}
+
+/**
+ * Moves to a new version by itself when nobody is in the middle of something: at the PIN screen, or on a
+ * screen nobody has touched for a few minutes. Once per version, so a slow release cannot make it loop.
+ */
+function useUpdate(ready: boolean) {
+  const update = useLink((s) => s.update);
+  useEffect(() => {
+    if (!ready || !update) return;
+    let last = Date.now();
+    const touch = () => (last = Date.now());
+    window.addEventListener("pointerdown", touch, { passive: true });
+    window.addEventListener("keydown", touch, { passive: true });
+    const t = setInterval(() => {
+      const { online } = useLink.getState();
+      const { staffId, orderId } = useSession.getState();
+      const quiet = Date.now() - last;
+      if (!online || orderId || quiet < (staffId ? 180_000 : 10_000) || document.querySelector(".modal")) return;
+      if (sessionStorage.getItem("pos-updated") === update) return;
+      sessionStorage.setItem("pos-updated", update);
+      location.reload();
+    }, 5000);
+    return () => {
+      window.removeEventListener("pointerdown", touch);
+      window.removeEventListener("keydown", touch);
+      clearInterval(t);
+    };
+  }, [ready, update]);
 }
 
 /** Signs out after the minutes set for this device with no touch, click or key. */
@@ -138,6 +208,11 @@ function Lock() {
   const staff = usePos((s) => s.staff);
   const name = usePos((s) => s.settings.businessName);
   const locale = usePos((s) => s.settings.locale);
+  const demo = usePos((s) => !!s.settings.demo);
+  const venue = useLink((s) => s.venue);
+  const online = useLink((s) => s.online);
+  const waiting = useLink((s) => s.waiting);
+  const [forgot, setForgot] = useState(false);
   const signIn = useSession((s) => s.signIn);
   const [clocking, setClocking] = useState(false);
   const [said, setSaid] = useState<string | null>(null);
@@ -162,13 +237,14 @@ function Lock() {
           </div>
         </div>
         <PinPad
+          listen={!forgot}
           check={(pin) => {
             const s = staff.find((x) => x.pin === pin);
             if (!s) return false;
             const act = usePos.getState();
             if (clocking) {
               const dir = act.clock(s.id);
-              setSaid(`${s.name} clocked ${dir} at ${clock(Date.now(), locale)}`);
+              setSaid(`${s.name} clocked ${dir} at ${clock(now(), locale)}`);
               return true;
             }
             signIn(s.id);
@@ -186,29 +262,111 @@ function Lock() {
             return true;
           }}
         />
-        <button
-          className="btn ghost"
-          onClick={() => {
-            setClocking(!clocking);
-            setSaid(null);
+        <div className="row wrap" style={{ justifyContent: "center" }}>
+          <button
+            className="btn ghost"
+            onClick={() => {
+              setClocking(!clocking);
+              setSaid(null);
+            }}
+          >
+            {clocking ? "Back to sign in" : "Clock in or out"}
+          </button>
+          {!demo && !clocking && (
+            <button className="btn ghost" onClick={() => setForgot(true)}>
+              Forgot PIN
+            </button>
+          )}
+        </div>
+        {venue && !online && (
+          <div className="mute small" role="status">
+            {waiting ? `Offline. ${plural(waiting, "change")} will be sent later.` : "Offline. The till still works."}
+          </div>
+        )}
+        {demo && (
+          <div className="note" style={{ width: "100%" }}>
+            <div className="small strong" style={{ color: "var(--fg)", marginBottom: 4 }}>
+              Demo PINs
+            </div>
+            {staff.map((s) => (
+              <div key={s.id} className="between small">
+                <span>
+                  {s.name} · {ROLE_LABEL[s.role]}
+                </span>
+                <span className="num">{s.pin}</span>
+              </div>
+            ))}
+          </div>
+        )}
+        {demo && !venue && (
+          <button className="link" onClick={openWelcome}>
+            Set up my own restaurant
+          </button>
+        )}
+      </div>
+      {forgot && <ForgotPin onClose={() => setForgot(false)} />}
+    </div>
+  );
+}
+
+/** A manager can see everyone's PIN in Setup. For the only manager, the recovery code does the same. */
+function ForgotPin({ onClose }: { onClose: () => void }) {
+  const staff = usePos((s) => s.staff);
+  const venue = useLink((s) => s.venue);
+  const [code, setCode] = useState("");
+  const [error, setError] = useState("");
+  const [shown, setShown] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  if (shown) {
+    return (
+      <Modal title="Manager PINs" onClose={onClose}>
+        <div className="kv">
+          {staff
+            .filter((s) => s.role === "manager")
+            .map((s) => (
+              <div key={s.id}>
+                <span>{s.name}</span>
+                <span className="num strong">{s.pin}</span>
+              </div>
+            ))}
+        </div>
+      </Modal>
+    );
+  }
+
+  return (
+    <Modal title="Forgot your PIN?" onClose={onClose}>
+      <div>Ask a manager. They can see it and change it in Setup, Staff.</div>
+      {venue && (
+        <form
+          className="col"
+          style={{ gap: 12 }}
+          onSubmit={(e) => {
+            e.preventDefault();
+            setBusy(true);
+            setError("");
+            askVenue({ do: "prove", code })
+              .then(
+                () => setShown(true),
+                (err: Error) => setError(err.message),
+              )
+              .finally(() => setBusy(false));
           }}
         >
-          {clocking ? "Back to sign in" : "Clock in or out"}
-        </button>
-        <div className="note" style={{ width: "100%" }}>
-          <div className="small strong" style={{ color: "var(--fg)", marginBottom: 4 }}>
-            Demo PINs
-          </div>
-          {staff.map((s) => (
-            <div key={s.id} className="between small">
-              <span>
-                {s.name} · {ROLE_LABEL[s.role]}
-              </span>
-              <span className="num">{s.pin}</span>
+          <Field label="Managers: your recovery code" hint="The long code you kept when the restaurant was set up">
+            <input className="input num" autoComplete="off" autoCapitalize="characters" maxLength={24} value={code} onChange={(e) => setCode(e.target.value)} />
+          </Field>
+          {error && (
+            <div className="note" role="alert">
+              {error}
             </div>
-          ))}
-        </div>
-      </div>
-    </div>
+          )}
+          <button className="btn primary lg" disabled={busy || code.replace(/[^a-z0-9]/gi, "").length !== 16}>
+            Show manager PINs
+          </button>
+        </form>
+      )}
+    </Modal>
   );
 }

@@ -2,7 +2,6 @@
 
 import { useEffect, useState } from "react";
 import { useAi } from "@/lib/ai";
-import { useDevice } from "@/lib/device";
 import { currencyExponent, money, toMajorInput, toMinor } from "@/lib/money";
 import { plural, soldOut, uid } from "@/lib/orders";
 import { regionByCode, REGIONS } from "@/lib/regions";
@@ -10,35 +9,55 @@ import { useMe } from "@/lib/session";
 import { usePos } from "@/lib/store";
 import { ALLERGENS, COURSES, type Allergen, type Category, type Item, type ModifierGroup, type PayMethod, type Role, type Settings } from "@/lib/types";
 import { approve } from "./Approval";
+import Devices from "./Devices";
+import GetStarted, { useTodo } from "./GetStarted";
 import MenuImport from "./MenuImport";
 import { Check, Field, Modal, Seg, toast, useFmt } from "./ui";
 
-type Tab = "business" | "menu" | "tables" | "staff" | "device";
+export type Tab = "start" | "business" | "menu" | "tables" | "staff" | "devices";
 
 export default function Setup() {
-  const [tab, setTab] = useState<Tab>("business");
+  const todo = useTodo();
+  const [tab, setTab] = useState<Tab>(todo ? "start" : "business");
+  const [importing, setImporting] = useState(false);
   const tabs: { id: Tab; label: string }[] = [
+    ...(todo || tab === "start" ? [{ id: "start" as const, label: "Get started" }] : []),
     { id: "business", label: "Business and tax" },
     { id: "menu", label: "Menu" },
     { id: "tables", label: "Tables" },
     { id: "staff", label: "Staff" },
-    { id: "device", label: "This device" },
+    { id: "devices", label: "Devices" },
   ];
   return (
     <div className="setup">
       <nav className="subnav">
         {tabs.map((t) => (
-          <button key={t.id} className={tab === t.id ? "on" : ""} onClick={() => setTab(t.id)}>
+          <button
+            key={t.id}
+            className={tab === t.id ? "on" : ""}
+            onClick={() => {
+              setImporting(false);
+              setTab(t.id);
+            }}
+          >
             {t.label}
           </button>
         ))}
       </nav>
       <div className="page">
+        {tab === "start" && (
+          <GetStarted
+            go={(to, paste) => {
+              setImporting(!!paste);
+              setTab(to);
+            }}
+          />
+        )}
         {tab === "business" && <Business />}
-        {tab === "menu" && <Menu />}
+        {tab === "menu" && <Menu paste={importing} />}
         {tab === "tables" && <TablesSetup />}
         {tab === "staff" && <StaffSetup />}
-        {tab === "device" && <DeviceSetup />}
+        {tab === "devices" && <Devices />}
       </div>
     </div>
   );
@@ -254,7 +273,7 @@ function Business() {
   );
 }
 
-function Menu() {
+function Menu({ paste }: { paste?: boolean }) {
   const categories = usePos((s) => s.categories);
   const items = usePos((s) => s.items);
   const groups = usePos((s) => s.modifierGroups);
@@ -263,7 +282,7 @@ function Menu() {
   const [editItem, setEditItem] = useState<Item | null>(null);
   const [editCat, setEditCat] = useState<Category | null>(null);
   const [editGroup, setEditGroup] = useState<ModifierGroup | null>(null);
-  const [importing, setImporting] = useState(false);
+  const [importing, setImporting] = useState(!!paste);
 
   function newItem(categoryId: string): Item {
     return { id: uid(), name: "", price: 0, categoryId, available: true, stock: null, allergens: [], modifierGroupIds: [] };
@@ -285,6 +304,12 @@ function Menu() {
           </button>
         </div>
       </div>
+
+      {categories.length === 0 && (
+        <div className="empty">
+          Nothing on the menu yet. Import a menu to paste the one you have, or add a category to type it in.
+        </div>
+      )}
 
       {categories.map((c) => {
         const list = items.filter((i) => i.categoryId === c.id);
@@ -449,7 +474,7 @@ function ItemEditor({ item, onClose }: { item: Item; onClose: () => void }) {
           className="btn primary lg grow"
           disabled={!draft.name.trim() || priceMinor == null || priceMinor < 0 || Number.isNaN(stockValue)}
           onClick={() => {
-            usePos.getState().saveItem({ ...draft, name: draft.name.trim(), price: priceMinor!, stock: stockValue });
+            usePos.getState().saveItem({ ...draft, name: draft.name.trim(), price: priceMinor!, stock: stockValue }, item);
             onClose();
           }}
         >
@@ -511,7 +536,7 @@ function CategoryEditor({ cat, onClose }: { cat: Category; onClose: () => void }
           className="btn primary lg grow"
           disabled={!name.trim()}
           onClick={() => {
-            usePos.getState().saveCategory({ id: cat.id, name: name.trim(), station, course, taxRate: numOrNull(dine), takeawayTaxRate: numOrNull(away) });
+            usePos.getState().saveCategory({ id: cat.id, name: name.trim(), station, course, taxRate: numOrNull(dine), takeawayTaxRate: numOrNull(away) }, cat);
             onClose();
           }}
         >
@@ -567,7 +592,7 @@ function GroupEditor({ group, onClose }: { group: ModifierGroup; onClose: () => 
             const clean = options
               .filter((o) => o.name.trim())
               .map((o) => ({ id: o.id, name: o.name.trim(), price: toMinor(o.priceText || "0", fmt.currency) ?? 0 }));
-            usePos.getState().saveGroup({ id: group.id, name: name.trim(), min: required ? 1 : 0, max: Math.max(max, required ? 1 : 0), options: clean });
+            usePos.getState().saveGroup({ id: group.id, name: name.trim(), min: required ? 1 : 0, max: Math.max(max, required ? 1 : 0), options: clean }, group);
             onClose();
           }}
         >
@@ -603,8 +628,8 @@ function TablesSetup() {
             const busy = orders.some((o) => o.status === "open" && o.tableId === t.id);
             return (
               <tr key={t.id}>
-                <td><Text value={t.name} onSave={(v) => v.trim() && act.saveTable({ ...t, name: v.trim() })} /></td>
-                <td style={{ width: 120 }}><Text num value={String(t.seats)} onSave={(v) => act.saveTable({ ...t, seats: Math.max(1, Math.round(Number(v)) || t.seats) })} /></td>
+                <td><Text value={t.name} onSave={(v) => v.trim() && act.saveTable({ ...t, name: v.trim() }, t)} /></td>
+                <td style={{ width: 120 }}><Text num value={String(t.seats)} onSave={(v) => act.saveTable({ ...t, seats: Math.max(1, Math.round(Number(v)) || t.seats) }, t)} /></td>
                 <td className="right" style={{ width: 100 }}>
                   <button className="btn ghost sm" disabled={busy} title={busy ? "Seated now" : undefined} onClick={() => act.deleteTable(t.id)}>
                     Delete
@@ -654,13 +679,13 @@ function StaffSetup() {
         <tbody>
           {staff.map((s) => (
             <tr key={s.id}>
-              <td><Text value={s.name} onSave={(v) => v.trim() && act.saveStaff({ ...s, name: v.trim() })} /></td>
+              <td><Text value={s.name} onSave={(v) => v.trim() && act.saveStaff({ ...s, name: v.trim() }, s)} /></td>
               <td style={{ width: 280 }}>
                 <Seg<Role>
                   value={s.role}
                   onChange={(role) => {
                     if (s.role === "manager" && managers === 1 && role !== "manager") return toast("Keep at least one manager");
-                    act.saveStaff({ ...s, role });
+                    act.saveStaff({ ...s, role }, s);
                   }}
                   options={[{ value: "manager", label: "Manager" }, { value: "server", label: "Server" }, { value: "kitchen", label: "Kitchen" }]}
                 />
@@ -673,7 +698,7 @@ function StaffSetup() {
                     const pin = v.trim();
                     if (!/^\d{4}$/.test(pin)) return toast("A PIN is 4 digits");
                     if (staff.some((x) => x.pin === pin && x.id !== s.id)) return toast("Someone already has that PIN");
-                    act.saveStaff({ ...s, pin });
+                    act.saveStaff({ ...s, pin }, s);
                   }}
                 />
               </td>
@@ -685,7 +710,7 @@ function StaffSetup() {
                   onSave={(v) => {
                     const rate = v.trim() ? toMinor(v, fmt.currency) : 0;
                     if (rate == null || rate < 0) return toast("Enter an amount, like 12.50");
-                    act.saveStaff({ ...s, rate });
+                    act.saveStaff({ ...s, rate }, s);
                   }}
                 />
               </td>
@@ -700,73 +725,6 @@ function StaffSetup() {
       </table>
       </div>
       <span className="mute small">Staff clock in and out from the lock screen. Pay per hour is only used for the staff cost in Reports.</span>
-    </>
-  );
-}
-
-function DeviceSetup() {
-  const theme = useDevice((s) => s.theme);
-  const setTheme = useDevice((s) => s.setTheme);
-  const autoLock = useDevice((s) => s.autoLockMin);
-  const setAutoLock = useDevice((s) => s.setAutoLock);
-  const me = useMe()!;
-
-  function exportData() {
-    const s = usePos.getState();
-    const data = JSON.stringify(
-      { settings: s.settings, categories: s.categories, items: s.items, modifierGroups: s.modifierGroups, tables: s.tables, staff: s.staff, orders: s.orders, days: s.days, shifts: s.shifts, guests: s.guests, bookings: s.bookings },
-      null,
-      2,
-    );
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(new Blob([data], { type: "application/json" }));
-    a.download = `pos-export-${new Date().toISOString().slice(0, 10)}.json`;
-    a.click();
-    URL.revokeObjectURL(a.href);
-  }
-
-  return (
-    <>
-      <div className="group">
-        <h2 className="h2">Screen</h2>
-        <Seg value={theme} onChange={setTheme} options={[{ value: "light", label: "Light" }, { value: "dark", label: "Dark" }]} />
-        <span className="mute small">Dark suits a kitchen screen. This only changes this device.</span>
-        <div>
-          <a className="btn" href="/kitchen" target="_blank" rel="noreferrer">
-            Open the kitchen screen in a new window
-          </a>
-        </div>
-        <span className="mute small">Windows on this device stay in step. Syncing separate devices needs the server version.</span>
-      </div>
-      <div className="group">
-        <h2 className="h2">Lock when idle</h2>
-        <Seg<number>
-          value={autoLock}
-          onChange={setAutoLock}
-          options={[{ value: 0, label: "Never" }, ...[1, 2, 5, 10].map((n) => ({ value: n, label: `${n} min` }))]}
-        />
-        <span className="mute small">On a shared till, the next person signs in with their own PIN. The kitchen screen never locks.</span>
-      </div>
-      <div className="group">
-        <h2 className="h2">Data</h2>
-        <span className="mute small">Everything is stored in this browser, so the till keeps working without internet.</span>
-        <div className="row wrap">
-          <button className="btn" onClick={exportData}>
-            Export all data
-          </button>
-          <button
-            className="btn"
-            onClick={async () => {
-              const ok = await approve({ title: "Reset to the demo restaurant?", detail: "Every order, menu change and setting on this device is replaced.", reasons: [], needManager: true, confirm: true, okLabel: "Reset", me });
-              if (!ok) return;
-              usePos.getState().resetDemo();
-              toast("Demo data restored");
-            }}
-          >
-            Reset demo data
-          </button>
-        </div>
-      </div>
     </>
   );
 }

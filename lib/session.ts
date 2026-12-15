@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
+import { now } from "./clock";
 import { usePos } from "./store";
 import type { Staff } from "./types";
 
@@ -39,10 +40,10 @@ export function useMe(): Staff | null {
 
 /** Current time, refreshed on an interval, for timers on screen. */
 export function useNow(ms = 1000): number {
-  const [now, setNow] = useState(() => Date.now());
+  const [time, setTime] = useState(now);
   useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), ms);
+    const t = setInterval(() => setTime(now()), ms);
     return () => clearInterval(t);
   }, [ms]);
-  return now;
+  return time;
 }

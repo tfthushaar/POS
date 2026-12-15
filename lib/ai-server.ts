@@ -101,7 +101,8 @@ export function failure(e: unknown): Response {
   if (e instanceof Error && (e.name === "TimeoutError" || e.name === "AbortError")) {
     return reply({ error: "The AI took too long. Try again." }, 504);
   }
-  return reply({ error: "Something went wrong reading that. Try again." }, 502);
+  console.error(e);
+  return reply({ error: "Something went wrong. Try again." }, 502);
 }
 
 /* ---------- calls ---------- */

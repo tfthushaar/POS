@@ -1,4 +1,5 @@
 import { computeTotals, lineUnit } from "./totals";
+import { BY_GUEST } from "./rules";
 import type { Category, Day, Order, PayMethod, Shift, Staff } from "./types";
 
 export interface HoursRow {
@@ -60,7 +61,7 @@ export interface DayReport {
 }
 
 export function dayReport(day: Day, all: Order[], staff: Staff[], categories: Category[]): DayReport {
-  const name = (id: string | null) => (id ? staff.find((s) => s.id === id)?.name ?? "Unknown" : "");
+  const name = (id: string | null) => (!id ? "" : id === BY_GUEST ? "Guests' phones" : (staff.find((s) => s.id === id)?.name ?? "Former staff"));
   const orders = all.filter((o) => o.dayId === day.id);
   const paid = orders.filter((o) => o.status === "paid");
 
@@ -188,7 +189,8 @@ export function dayReport(day: Day, all: Order[], staff: Staff[], categories: Ca
 
   // Same formula whether menu prices include tax or not, because `total` already reflects that.
   r.net = r.total - r.service - r.rounding - r.tax;
-  r.collected = r.total + r.tips - r.refunds;
+  // What was actually handed over, which is more than was billed when someone paid twice.
+  r.collected = [...methods.values()].reduce((s, m) => s + m.amount, 0) - r.refunds;
   r.taxByRate = [...taxRates.entries()].sort((a, b) => b[0] - a[0]).map(([rate, tax]) => ({ rate, tax }));
   r.byMethod = [...methods.entries()].map(([method, v]) => ({ method, ...v })).sort((a, b) => b.amount - a.amount);
   r.items = [...items.entries()].map(([n, v]) => ({ name: n, ...v })).sort((a, b) => b.revenue - a.revenue || b.qty - a.qty);

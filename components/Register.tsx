@@ -3,8 +3,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { money, toMajorInput, toMinor } from "@/lib/money";
 import { allergensIn, clashes, clock, missingChoices, elapsedMin, orderLabel, plural, seated, soldOut, TYPE_LABEL } from "@/lib/orders";
+import type { OrderPatch } from "@/lib/rules";
 import { useMe, useNow, useSession } from "@/lib/session";
-import { useCurrentDay, usePos } from "@/lib/store";
+import { now } from "@/lib/clock";
+import { useCurrentDay, useOrder, usePos } from "@/lib/store";
 import { computeTotals, lineGross, lineUnit } from "@/lib/totals";
 import { ALLERGENS, COURSES, type Guest, type Item, type Order, type OrderLine, type OrderType, type Staff } from "@/lib/types";
 import { approve } from "./Approval";
@@ -45,7 +47,8 @@ function Till({ me }: { me: Staff }) {
   const act = usePos.getState();
   const orderId = useSession((s) => s.orderId);
   const setOrder = useSession((s) => s.setOrder);
-  const order = orders.find((o) => o.id === orderId && o.status === "open") ?? null;
+  const found = useOrder(orderId);
+  const order = found?.status === "open" ? found : null;
 
   const [cat, setCat] = useState("all");
   const [q, setQ] = useState("");
@@ -64,6 +67,22 @@ function Till({ me }: { me: Staff }) {
     },
     [],
   );
+
+  // Paid, voided or cleared on another device while it was open here.
+  const was = useRef<{ id: string; number: number } | null>(null);
+  const paying = modal?.kind === "pay";
+  useEffect(() => {
+    if (order) {
+      was.current = { id: order.id, number: order.number };
+      return;
+    }
+    if (!orderId || paying) return;
+    if (was.current) toast(`Order #${was.current.number} was finished on another device`);
+    was.current = null;
+    setOrder(null);
+    setSel(null);
+    setModal(null);
+  }, [order, orderId, paying, setOrder]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -303,7 +322,10 @@ function Till({ me }: { me: Staff }) {
             if (!order || !readyToSend(order)) return;
             const sent = act.send(order.id);
             if (sent) toast(`Sent ${sent} to the kitchen`);
-            setModal({ kind: "pay", orderId: order.id });
+            if (act.closeFree(order.id)) {
+              resetTill();
+              toast(`Order #${order.number} closed, nothing to pay`);
+            } else setModal({ kind: "pay", orderId: order.id });
           }}
           onDiscount={() => setModal({ kind: "discount" })}
           onCleared={(snapshot, text) => {
@@ -330,8 +352,7 @@ function Till({ me }: { me: Staff }) {
               onClose={() => setModal(null)}
               onSave={(r) => {
                 if (line && order) {
-                  act.setLineMods(order.id, line.id, r.optionIds);
-                  act.setLineNote(order.id, line.id, r.note);
+                  act.editLine(order.id, line.id, r.optionIds, r.note);
                 } else {
                   addToOrder([{ itemId: modal.item.id, optionIds: r.optionIds, note: r.note, qty: r.qty }]);
                 }
@@ -399,7 +420,7 @@ function Till({ me }: { me: Staff }) {
           type={type}
           onClose={() => setModal(null)}
           onSave={(patch) => {
-            const id = ensureOrder();
+            const id = Object.keys(patch).length ? ensureOrder() : null;
             if (id) act.patchOrder(id, patch);
             setModal(null);
           }}
@@ -532,7 +553,7 @@ function TicketBody(props: {
 
   async function voidLine(line: OrderLine) {
     const ok = await approve({ title: `Void ${line.name}`, detail: "It has gone to the kitchen. The kitchen screen will show it as void.", reasons: VOID_REASONS, needManager: true, me });
-    if (ok && order) act.voidLine(order.id, line.id, { reason: ok.reason, by: me.id, approvedBy: ok.approvedBy, at: Date.now() });
+    if (ok && order) act.voidLine(order.id, line.id, { reason: ok.reason, by: me.id, approvedBy: ok.approvedBy, at: now() });
   }
 
   async function compLine(line: OrderLine) {
@@ -543,7 +564,7 @@ function TicketBody(props: {
       return;
     }
     const ok = await approve({ title: `Give ${line.name} free`, detail: "The guest will not pay for it.", reasons: COMP_REASONS, needManager: true, me });
-    if (ok) act.compLine(order.id, line.id, { reason: ok.reason, by: me.id, approvedBy: ok.approvedBy, at: Date.now() });
+    if (ok) act.compLine(order.id, line.id, { reason: ok.reason, by: me.id, approvedBy: ok.approvedBy, at: now() });
   }
 
   function again(line: OrderLine) {
@@ -638,6 +659,8 @@ function TicketFoot(props: {
   const t = order ? computeTotals(order) : null;
   const unsent = order ? order.lines.filter((l) => !l.sentAt && !l.voided).reduce((n, l) => n + l.qty, 0) : 0;
   const anySent = order ? order.lines.some((l) => l.sentAt) : false;
+  // Everything was given free: there is nothing to pay, but the bill still has to be closed.
+  const free = !!order && !!t && t.balance <= 0 && order.lines.some((l) => l.comp);
   const count = order ? order.lines.filter((l) => !l.voided).reduce((s, l) => s + l.qty, 0) : 0;
   const p = order?.pricing;
   const canService = !!p && p.serviceRate > 0;
@@ -657,7 +680,7 @@ function TicketFoot(props: {
     }
     const ok = await approve({ title: `Void order #${order.number}`, detail: "Everything on it is cancelled, and the kitchen is told.", reasons: ["Guest left", "Mistake", "Test order", "Other"], needManager: true, me });
     if (!ok) return;
-    act.voidOrder(order.id, { reason: ok.reason, by: me.id, approvedBy: ok.approvedBy, at: Date.now() });
+    act.voidOrder(order.id, { reason: ok.reason, by: me.id, approvedBy: ok.approvedBy, at: now() });
     useSession.getState().setOrder(null);
     toast(`Order #${order.number} voided`);
   }
@@ -727,8 +750,8 @@ function TicketFoot(props: {
           >
             {unsent ? `Send ${unsent}` : anySent ? "All sent" : "Send"}
           </button>
-          <button className="btn primary lg" disabled={!t || t.balance <= 0} onClick={props.onPay}>
-            {t && t.balance > 0 ? `Pay ${m(t.balance)}` : "Pay"}
+          <button className="btn primary lg" disabled={!t || (t.balance <= 0 && !free)} onClick={props.onPay}>
+            {t && t.balance > 0 ? `Pay ${m(t.balance)}` : free ? "Close bill" : "Pay"}
           </button>
         </div>
         {order && order.lines.length === 0 && seated(order) && (
@@ -856,13 +879,14 @@ function DetailsModal(props: {
   order: Order | null;
   type: OrderType;
   onClose: () => void;
-  onSave: (patch: { customer: Order["customer"]; allergy: string; note: string; readyBy?: number | null; guests?: number }) => void;
+  onSave: (patch: OrderPatch) => void;
 }) {
   const o = props.order;
+  const [start] = useState(o);
   const guestsList = usePos((s) => s.guests);
   const orders = usePos((s) => s.orders);
   const locale = usePos((s) => s.settings.locale);
-  const now = useNow(60_000);
+  const time = useNow(60_000);
   const [name, setName] = useState(o?.customer.name ?? "");
   const [phone, setPhone] = useState(o?.customer.phone ?? "");
   const [address, setAddress] = useState(o?.customer.address ?? "");
@@ -882,7 +906,7 @@ function DetailsModal(props: {
       .slice(0, 4);
   }, [guestsList, phone, name, picked]);
 
-  const visits = (g: Guest) => orders.filter((x) => x.guestId === g.id && x.status === "paid").length;
+  const visits = (g: Guest) => orders.filter((x) => x.guestId === g.id && x.status === "paid").length + (g.past?.visits ?? 0);
 
   function pick(g: Guest) {
     setPicked(g);
@@ -939,7 +963,7 @@ function DetailsModal(props: {
                 As soon as possible
               </button>
               {[15, 30, 45, 60].map((m) => {
-                const at = Math.ceil((now + m * 60_000) / 300_000) * 300_000;
+                const at = Math.ceil((time + m * 60_000) / 300_000) * 300_000;
                 return (
                   <button key={m} type="button" className={`choice${readyBy === at ? " on" : ""}`} onClick={() => setReadyBy(at)}>
                     {clock(at, locale)}
@@ -978,14 +1002,16 @@ function DetailsModal(props: {
       </div>
       <button
         className="btn primary lg"
-        onClick={() =>
-          props.onSave({
-            customer: { name: name.trim(), phone: phone.trim(), address: address.trim() },
-            allergy: allergy.trim(),
-            note: note.trim(),
-            ...(takeaway ? { readyBy } : {}),
-          })
-        }
+        onClick={() => {
+          // Only what was changed here is saved, so an allergy someone adds on another device meanwhile is kept.
+          const patch: OrderPatch = {};
+          const c = { name: name.trim(), phone: phone.trim(), address: address.trim() };
+          if (c.name !== (start?.customer.name ?? "") || c.phone !== (start?.customer.phone ?? "") || c.address !== (start?.customer.address ?? "")) patch.customer = c;
+          if (allergy.trim() !== (start?.allergy ?? "")) patch.allergy = allergy.trim();
+          if (note.trim() !== (start?.note ?? "")) patch.note = note.trim();
+          if (takeaway && readyBy !== (start?.readyBy ?? null)) patch.readyBy = readyBy;
+          props.onSave(patch);
+        }}
       >
         Save
       </button>
@@ -1050,7 +1076,7 @@ function DiscountModal({ order, me, onClose }: { order: Order; me: Staff; onClos
 
 function OpenList({ orders, onPick }: { orders: Order[]; onPick: (id: string) => void }) {
   const tables = usePos((s) => s.tables);
-  const now = useNow(30_000);
+  const time = useNow(30_000);
   if (!orders.length) return <div className="empty">No other open orders.</div>;
   return (
     <div className="col" style={{ gap: 0 }}>
@@ -1066,7 +1092,7 @@ function OpenList({ orders, onPick }: { orders: Order[]; onPick: (id: string) =>
           >
             <span>
               <span className="strong">{orderLabel(o, tables)}</span>
-              <span className="mute small"> · #{o.number} · {elapsedMin(o.createdAt, now)} min</span>
+              <span className="mute small"> · #{o.number} · {elapsedMin(o.createdAt, time)} min</span>
             </span>
             <span className="num">{money(t.balance, { currency: o.pricing.currency, locale: o.pricing.locale })}</span>
           </button>

@@ -11,3 +11,8 @@ next-env.d.ts
 npm-debug.log*
 
 .vercel
+
+# the local database used while developing
+/data
+*.db
+*.db-*

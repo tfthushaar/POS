@@ -26,6 +26,7 @@ export type Allergen = (typeof ALLERGENS)[number];
 export type RegionCode = "GB" | "IN" | "US" | "DE" | "AE" | "SG" | "JP" | "AU" | "custom";
 
 export interface Settings {
+  demo?: boolean; // the made-up restaurant, not a real one
   businessName: string;
   address: string;
   taxId: string;
@@ -52,6 +53,10 @@ export interface Settings {
   discountApprovalOver: number; // percent; larger discounts need a manager
   prepTargetMin: number; // a kitchen ticket older than this is late
   coursing: boolean; // hold later courses until the server fires them
+  guestTables: boolean; // guests can order from their own phone at the table
+  guestCollection: boolean; // guests can order collection from their own phone
+  guestAuto: boolean; // orders from guests go straight to the kitchen; an allergy always waits for staff
+  collectionMin: number; // minutes a collection order usually takes
 }
 
 /** 0 goes straight away (drinks, sides on their own); 1 to 3 are courses in order. */
@@ -119,6 +124,7 @@ export interface Guest {
   allergy: string;
   note: string;
   createdAt: number;
+  past?: { visits: number; spent: number; last: number }; // from orders old enough to be filed away
 }
 
 export interface Booking {
@@ -197,6 +203,7 @@ export interface Payment {
   tendered: number | null; // cash handed over
   at: number;
   by: string;
+  lineIds?: string[]; // the items this payment was for, when the bill is split by item
 }
 
 export interface Refund {
@@ -294,6 +301,32 @@ export interface Day {
   counted: number | null;
 }
 
+/** An order a guest sent from their own phone. It becomes part of a normal order once accepted. */
+export interface GuestOrder {
+  id: string; // long and random: the guest's phone follows the order with it
+  tableId: string | null; // null for collection
+  name: string;
+  phone: string;
+  allergy: string;
+  note: string;
+  readyBy: number | null;
+  lines: { itemId: string; optionIds: string[]; note: string; qty: number }[];
+  at: number;
+  status: "waiting" | "accepted" | "declined";
+  reason: string; // why it was declined
+  answeredAt: number | null;
+  orderId: string | null;
+  lineIds: string[];
+}
+
+/** A guest at a table asked for someone, or for the bill. */
+export interface GuestCall {
+  id: string;
+  tableId: string;
+  kind: "help" | "bill";
+  at: number;
+}
+
 export interface PosData {
   settings: Settings;
   categories: Category[];
@@ -308,4 +341,8 @@ export interface PosData {
   shifts: Shift[];
   guests: Guest[];
   bookings: Booking[];
+  guestOrders: GuestOrder[];
+  guestCalls: GuestCall[];
+  /** Orders that became part of another one: old id to new id. Anything still meant for the old one follows. */
+  moved: Record<string, string>;
 }
