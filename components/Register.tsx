@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { money, toMajorInput, toMinor } from "@/lib/money";
-import { allergensIn, clock, elapsedMin, orderLabel, plural, seated, soldOut, TYPE_LABEL } from "@/lib/orders";
+import { allergensIn, clashes, clock, missingChoices, elapsedMin, orderLabel, plural, seated, soldOut, TYPE_LABEL } from "@/lib/orders";
 import { useMe, useNow, useSession } from "@/lib/session";
 import { useCurrentDay, usePos } from "@/lib/store";
 import { computeTotals, lineGross, lineUnit } from "@/lib/totals";
@@ -99,6 +99,20 @@ function Till({ me }: { me: Staff }) {
     if (cat === "popular") return popular;
     return cat === "all" ? items : items.filter((i) => i.categoryId === cat);
   }, [items, cat, q, popular]);
+
+  /** Before sending: a dish still needing a required choice is opened to choose it, and nothing is sent. */
+  function readyToSend(o: Order): boolean {
+    for (const l of o.lines) {
+      if (l.sentAt || l.voided) continue;
+      const missing = missingChoices(l.itemId, l.mods.map((m) => m.id), items, groups);
+      if (!missing.length) continue;
+      toast(`Choose ${missing.join(" and ").toLowerCase()} for ${l.name} first`);
+      const item = items.find((i) => i.id === l.itemId);
+      if (item) setModal({ kind: "options", item, lineId: l.id });
+      return false;
+    }
+    return true;
+  }
 
   function ensureOrder(): string | null {
     if (order) return order.id;
@@ -203,16 +217,18 @@ function Till({ me }: { me: Staff }) {
               if (e.key === "Escape") setQ("");
             }}
           />
+          <QuickOrder
+            order={order}
+            onAdd={(lines, meta) => {
+              const id = ensureOrder();
+              if (!id) return;
+              if (Object.keys(meta).length) act.patchOrder(id, meta);
+              const short = act.addLines(id, lines);
+              if (short.length) toast(`Not enough left: ${[...new Set(short)].join(", ")}`);
+              else toast(`Added ${plural(lines.reduce((n, l) => n + l.qty, 0), "item")}`);
+            }}
+          />
         </div>
-        <QuickOrder
-          onLines={(lines, meta) => {
-            const id = ensureOrder();
-            if (!id) return;
-            if (meta) act.patchOrder(id, meta);
-            const short = act.addLines(id, lines);
-            if (short.length) toast(`Not enough left: ${[...new Set(short)].join(", ")}`);
-          }}
-        />
         <div className="tiles">
           {visible.map((i) => {
             const out = soldOut(i);
@@ -278,8 +294,13 @@ function Till({ me }: { me: Staff }) {
           me={me}
           folded={folded}
           setFolded={setFolded}
+          onSend={() => {
+            if (!order || !readyToSend(order)) return;
+            const n = act.send(order.id);
+            if (n) toast(`Sent ${n} to the kitchen`);
+          }}
           onPay={() => {
-            if (!order) return;
+            if (!order || !readyToSend(order)) return;
             const sent = act.send(order.id);
             if (sent) toast(`Sent ${sent} to the kitchen`);
             setModal({ kind: "pay", orderId: order.id });
@@ -484,6 +505,8 @@ function TicketBody(props: {
   const { order, me, sel, setSel } = props;
   const coursing = usePos((s) => s.settings.coursing);
   const tickets = usePos((s) => s.tickets);
+  const menuItems = usePos((s) => s.items);
+  const menuGroups = usePos((s) => s.modifierGroups);
   const act = usePos.getState();
   if (!order || order.lines.length === 0) {
     return (
@@ -525,10 +548,17 @@ function TicketBody(props: {
 
   function again(line: OrderLine) {
     if (!order) return;
+    if (!menuItems.some((i) => i.id === line.itemId)) {
+      toast(`${line.name} is no longer on the menu`);
+      return;
+    }
     const short = act.addLines(order.id, [{ itemId: line.itemId, optionIds: line.mods.map((m) => m.id), note: line.note, qty: line.qty }]);
     if (short.length) toast(`Not enough ${line.name} left`);
     else toast(`Added ${line.qty} more ${line.name}`);
   }
+
+  const needsFor = (l: OrderLine) => missingChoices(l.itemId, l.mods.map((m) => m.id), menuItems, menuGroups);
+  const clashFor = (l: OrderLine) => clashes(menuItems.find((i) => i.id === l.itemId)?.allergens ?? [], order.allergy);
 
   const row = (l: OrderLine) => {
     const open = sel === l.id;
@@ -542,6 +572,8 @@ function TicketBody(props: {
           {l.note && <div className="sub">Note: {l.note}</div>}
           {l.voided && <div className="sub">Void · {l.voided.reason}</div>}
           {l.comp && <div className="sub">Free · {l.comp.reason}</div>}
+          {!dead && clashFor(l).length > 0 && <div className="sub clash">Contains {clashFor(l).join(", ")}</div>}
+          {!l.sentAt && !dead && needsFor(l).length > 0 && <div className="sub clash">Choose {needsFor(l).join(" and ").toLowerCase()}</div>}
         </div>
         <span className={`num${l.comp ? " strike mute" : ""}`}>{money(l.comp ? l.qty * lineUnit(l) : lineGross(l), fmt)}</span>
         {open && !dead && (
@@ -593,6 +625,7 @@ function TicketFoot(props: {
   me: Staff;
   folded: boolean;
   setFolded: (v: boolean) => void;
+  onSend: () => void;
   onPay: () => void;
   onDiscount: () => void;
   onCleared: (snapshot: Order, text: string) => void;
@@ -690,11 +723,7 @@ function TicketFoot(props: {
           <button
             className="btn lg"
             disabled={!unsent}
-            onClick={() => {
-              if (!order) return;
-              const n = act.send(order.id);
-              if (n) toast(`Sent ${n} to the kitchen`);
-            }}
+            onClick={props.onSend}
           >
             {unsent ? `Send ${unsent}` : anySent ? "All sent" : "Send"}
           </button>
@@ -815,7 +844,7 @@ function TablePicker(props: {
             </div>
           </div>
           <button className="btn primary lg" disabled={!tid} onClick={() => tid && props.onFree(tid, guests)}>
-            Seat {guests} at table {tables.find((t) => t.id === tid)?.name ?? ""}
+            {tid ? `Seat ${plural(guests, "guest")} at table ${tables.find((t) => t.id === tid)?.name ?? ""}` : "Pick a table"}
           </button>
         </>
       )}

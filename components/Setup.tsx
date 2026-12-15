@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useAi } from "@/lib/ai";
 import { useDevice } from "@/lib/device";
 import { currencyExponent, money, toMajorInput, toMinor } from "@/lib/money";
 import { plural, soldOut, uid } from "@/lib/orders";
@@ -76,6 +77,7 @@ function Business() {
   const set = (patch: Partial<Settings>) => update(patch);
   const exp = currencyExponent(s.currency);
   const roundOptions = exp === 0 ? [0, 10, 100] : [0, 5, 10, 100];
+  const ai = useAi();
 
   return (
     <>
@@ -239,6 +241,15 @@ function Business() {
           </Field>
         </div>
       </div>
+
+      <div className="group">
+        <h2 className="h2">AI helpers</h2>
+        <span className="mute small">
+          {ai
+            ? "On. Quick order on the Order screen reads typed, pasted or spoken orders, and menu import reads any pasted menu. Staff always check the result before it is used."
+            : "Off. Quick order and reading messy menus turn on when an AI key is added to the server. Menu import still reads simple lists with prices."}
+        </span>
+      </div>
     </>
   );
 }
@@ -283,7 +294,7 @@ function Menu() {
               <div className="row">
                 <h2 className="h2">{c.name}</h2>
                 <span className="tag">{c.station}</span>
-                {act.settings.coursing && c.course > 0 && <span className="tag">{COURSES[c.course]}</span>}
+                {act.settings.coursing && c.course > 0 && COURSES[c.course].toLowerCase() !== c.name.trim().toLowerCase() && <span className="tag">{COURSES[c.course]}</span>}
                 {(c.taxRate != null || c.takeawayTaxRate != null) && (
                   <span className="tag">
                     {act.settings.taxLabel} {c.taxRate ?? act.settings.taxRate}% / {c.takeawayTaxRate ?? c.taxRate ?? act.settings.takeawayTaxRate ?? act.settings.taxRate}% away

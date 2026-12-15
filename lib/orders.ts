@@ -55,6 +55,18 @@ export function modsFor(item: Item, groups: ModifierGroup[], optionIds: string[]
   return mods;
 }
 
+/**
+ * Required choices (like how a steak is cooked) that a line still lacks, by group name.
+ * A line missing one does not go to the kitchen.
+ */
+export function missingChoices(itemId: string, chosen: string[], items: Item[], groups: ModifierGroup[]): string[] {
+  const item = items.find((i) => i.id === itemId);
+  if (!item) return [];
+  return groups
+    .filter((g) => item.modifierGroupIds.includes(g.id) && g.min > 0 && g.options.filter((o) => chosen.includes(o.id)).length < g.min)
+    .map((g) => g.name);
+}
+
 export function makeLine(args: {
   item: Item;
   category: Category | undefined;
@@ -200,6 +212,16 @@ const ALLERGY_WORDS: Record<string, string[]> = {
   soya: ["soy", "soya"],
   sulphites: ["sulphite", "sulfite"],
 };
+
+/**
+ * The allergens in an item that the order's allergy note names. Every screen that shows an order line
+ * asks this, so a clash is flagged however the line got there.
+ */
+export function clashes(allergens: readonly string[], allergyNote: string): string[] {
+  if (!allergens.length || !allergyNote.trim()) return [];
+  const named = allergensIn(allergyNote);
+  return allergens.filter((a) => named.includes(a));
+}
 
 /** Allergens named in a free-text allergy note, e.g. "nut allergy, no dairy" gives nuts and milk. */
 export function allergensIn(note: string): string[] {

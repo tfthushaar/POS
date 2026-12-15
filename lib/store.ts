@@ -1,10 +1,11 @@
 "use client";
 
+import { useMemo } from "react";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 import { immer } from "zustand/middleware/immer";
 import { rescale } from "./money";
-import { courseToFire, makeLine, modsFor, orderLabel, pricingFrom, sameLine, samePhone, seated, soldOut, ticketsFor, uid } from "./orders";
+import { clashes, courseToFire, makeLine, missingChoices, modsFor, orderLabel, pricingFrom, sameLine, samePhone, seated, soldOut, ticketsFor, uid } from "./orders";
 import { regionByCode } from "./regions";
 import { createSeed } from "./seed";
 import { computeTotals } from "./totals";
@@ -28,6 +29,7 @@ import type {
   Settings,
   Staff,
   Table,
+  Ticket,
 } from "./types";
 
 export interface NewLine {
@@ -488,6 +490,8 @@ export const usePos = create<PosState>()(
           if (!editable(o)) return;
           const sending = o.lines.filter((l) => !l.sentAt && !l.voided);
           if (!sending.length) return;
+          // Nothing goes to the kitchen while a dish still needs a required choice.
+          if (sending.some((l) => missingChoices(l.itemId, l.mods.map((m) => m.id), s.items, s.modifierGroups).length)) return;
           const at = now();
           const fired = courseToFire(o, sending, s.tickets, s.settings.coursing);
           o.firedCourse = fired;
@@ -713,7 +717,8 @@ export const usePos = create<PosState>()(
               const exists = s.items.find((x) => x.categoryId === cat!.id && x.name.toLowerCase() === itemName.toLowerCase());
               if (exists) {
                 exists.price = it.price;
-                exists.allergens = it.allergens;
+                // An import never takes allergen information away; it can only add to it.
+                exists.allergens = [...new Set([...exists.allergens, ...it.allergens])];
               } else {
                 s.items.push({ id: uid(), name: itemName, price: it.price, categoryId: cat.id, available: true, stock: null, allergens: it.allergens, modifierGroupIds: [] });
               }
@@ -920,6 +925,24 @@ function migrate(d: Partial<PosData>, version: number): PosData {
     data.bookings = data.bookings ?? [];
   }
   return data;
+}
+
+/** For each line on a kitchen ticket: the allergens it contains that the order's allergy names. */
+export function useTicketClashes(t: Ticket): Map<string, string[]> {
+  const orders = usePos((s) => s.orders);
+  const items = usePos((s) => s.items);
+  return useMemo(() => {
+    const found = new Map<string, string[]>();
+    if (!t.allergy) return found;
+    const o = orders.find((x) => x.id === t.orderId);
+    for (const ti of t.items) {
+      const line = o?.lines.find((l) => l.id === ti.lineId);
+      const item = line && items.find((i) => i.id === line.itemId);
+      const hit = item ? clashes(item.allergens, t.allergy) : [];
+      if (hit.length) found.set(ti.lineId, hit);
+    }
+    return found;
+  }, [t, orders, items]);
 }
 
 /** The open day, if there is one. */

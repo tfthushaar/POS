@@ -5,7 +5,7 @@ import { createPortal } from "react-dom";
 import { create } from "zustand";
 import { amount, money } from "@/lib/money";
 import { clock, orderLabel, plural, TYPE_LABEL } from "@/lib/orders";
-import { usePos } from "@/lib/store";
+import { usePos, useTicketClashes } from "@/lib/store";
 import { computeTotals, lineGross, splitTax } from "@/lib/totals";
 import { COURSES, type Order, type Ticket } from "@/lib/types";
 
@@ -178,6 +178,7 @@ export function Receipt({ order }: { order: Order }) {
 /** Kitchen order ticket, for kitchens that still want paper. */
 export function KitchenSlip({ ticket }: { ticket: Ticket }) {
   const locale = usePos((s) => s.settings.locale);
+  const clash = useTicketClashes(ticket);
   return (
     <div className="receipt">
       <div className="r big">
@@ -208,6 +209,7 @@ export function KitchenSlip({ ticket }: { ticket: Ticket }) {
             </div>
           ))}
           {i.note && <div className="ind">Note: {i.note}</div>}
+          {!i.voided && clash.has(i.lineId) && <div className="ind b">CONTAINS {clash.get(i.lineId)!.join(", ").toUpperCase()}</div>}
         </div>
       ))}
       {ticket.note && (

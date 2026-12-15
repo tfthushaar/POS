@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useDevice } from "@/lib/device";
 import { clock } from "@/lib/orders";
 import { useNow } from "@/lib/session";
-import { usePos } from "@/lib/store";
+import { usePos, useTicketClashes } from "@/lib/store";
 import { COURSES, type Ticket } from "@/lib/types";
 import { KitchenSlip, printNode } from "./Print";
 import { Seg } from "./ui";
@@ -166,6 +166,7 @@ function TicketCard(props: {
   const { t, now } = props;
   const age = t.status === "new" ? now - t.createdAt : (t.readyAt ?? now) - t.createdAt;
   const allVoid = t.items.every((i) => i.voided);
+  const clash = useTicketClashes(t);
   return (
     <article className={`kt${props.late ? " late" : ""}${t.status === "held" ? " held" : ""}`}>
       <header className="kt-head">
@@ -197,6 +198,7 @@ function TicketCard(props: {
               <span className={i.done || i.voided ? "faint" : ""}>{i.voided ? `VOID ${i.name}` : i.name}</span>
               {i.mods.length > 0 && <span className="sub" style={{ display: "block" }}>{i.mods.join(", ")}</span>}
               {i.note && <span className="sub" style={{ display: "block", color: "var(--fg)" }}>Note: {i.note}</span>}
+              {!i.voided && clash.has(i.lineId) && <span className="kt-clash">Contains {clash.get(i.lineId)!.join(", ")}</span>}
             </span>
           </button>
         ))}
