@@ -1,3 +1,4 @@
+import { DEMO_MS } from "./mode";
 import { rescale } from "./money";
 import { REGIONS, type Region } from "./regions";
 import { courseToFire, makeLine, modsFor, orderLabel, pricingFrom, ticketsFor, uid } from "./orders";
@@ -219,6 +220,7 @@ function seedStaff(): Staff[] {
     { id: uid(), name: "Alex", pin: "1234", role: "manager", rate: 1600 },
     { id: uid(), name: "Sam", pin: "1111", role: "server", rate: 1271 },
     { id: uid(), name: "Kitchen", pin: "0000", role: "kitchen", rate: 1400 },
+    { id: uid(), name: "Mia", pin: "2222", role: "server", rate: 1271 },
   ];
 }
 
@@ -283,11 +285,11 @@ export function newRestaurant(a: {
 }
 
 export function createSeed(now = Date.now()): PosData {
-  const settings: Settings = { ...defaultSettings(), guestTables: true, guestCollection: true };
+  const settings: Settings = { ...defaultSettings(), demoEnds: now + DEMO_MS, guestTables: true, guestCollection: true };
   const { categories, items, modifierGroups } = seedMenu();
   const tables = seedTables();
   const staff = seedStaff();
-  const [manager, server, cook] = staff;
+  const [manager, server, cook, second] = staff;
   const rand = rng(20261215);
   const pick = <T,>(list: T[]) => list[Math.floor(rand() * list.length)];
 
@@ -311,6 +313,7 @@ export function createSeed(now = Date.now()): PosData {
     { id: uid(), staffId: manager.id, start: day.openedAt - 20 * 60_000, end: null },
     { id: uid(), staffId: server.id, start: day.openedAt - 5 * 60_000, end: null },
     { id: uid(), staffId: cook.id, start: day.openedAt - 45 * 60_000, end: null },
+    { id: uid(), staffId: second.id, start: day.openedAt + 60 * 60_000, end: null },
   ];
 
   const guests: Guest[] = [
@@ -407,7 +410,7 @@ export function createSeed(now = Date.now()): PosData {
       tip,
       tendered: method === "cash" ? Math.ceil((t.total + tip) / 500) * 500 : null,
       at,
-      by: server.id,
+      by: o.staffId,
     });
     o.status = "paid";
     o.closedAt = at;
@@ -421,6 +424,8 @@ export function createSeed(now = Date.now()): PosData {
       const table = type === "dine-in" ? pick(tables) : null;
       const size = table ? Math.max(1, Math.min(table.seats, 1 + Math.floor(rand() * table.seats))) : 1;
       const o = newOrder(type, at, table?.id ?? null, size, on);
+      // A second server comes in for the busy middle of the day.
+      if (n > finished * 0.36 && n < finished * 0.8 && n % 5 < 3) o.staffId = second.id;
       if (type === "delivery") {
         o.customer = { name: guests[2].name, phone: guests[2].phone, address: "4 Mill Lane" };
         o.guestId = guests[2].id;
@@ -459,6 +464,7 @@ export function createSeed(now = Date.now()): PosData {
     past.counted = past.float + cash.reduce((s, n) => s + n, 0) + pick([0, 0, -50, 100, -200]);
     // The kitchen starts first, the server leaves last, and the manager does the middle of the day.
     [cook, server, manager].forEach((s, i) => shifts.push({ id: uid(), staffId: s.id, start: openedAt + (i * 70 - 20) * 60_000, end: closedAt - (i === 2 ? 150 : 100 - i * 90) * 60_000 }));
+    shifts.push({ id: uid(), staffId: second.id, start: openedAt + 3 * 3600_000, end: closedAt - 2.5 * 3600_000 });
     days.push(past);
   }
   days.push(day);

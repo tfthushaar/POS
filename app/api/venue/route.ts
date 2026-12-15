@@ -1,4 +1,5 @@
 import { AiError, clip, failure, ipOf, readJson, reply, sameSite } from "@/lib/ai-server";
+import { DEMO } from "@/lib/mode";
 import { allow, hasDb, usedUp } from "@/lib/server/db";
 import { cookieFor, createVenue, devicesOf, filedDay, filedDays, isRecovery, joinVenue, makeCode, newRecovery, removeDevice, renameDevice, seatOf, streamed, type Seat } from "@/lib/server/venue";
 import type { PosData } from "@/lib/types";
@@ -44,6 +45,8 @@ export async function POST(req: Request) {
       if (!(await allow(`create:${ip}`, 20, HOUR))) throw new AiError(429, "Too many tries. Wait an hour and try again.");
       const d = body.data as PosData | undefined;
       if (!d?.settings || !Array.isArray(d.orders) || !Array.isArray(d.staff) || !d.staff.length) throw new AiError(400, "Bad request.");
+      // The public demo is for looking round the made-up restaurant, not for running a real one.
+      if (DEMO && !d.settings.demo) throw new AiError(403, "This is a demo. It cannot be used to set up a restaurant.");
       const made = await createVenue(clip(body.name, 80) || "Restaurant", d, Number(body.version) || 0, clip(body.device, 60));
       return withCookie(req, made.token, { venue: made.venue, recovery: made.recovery });
     }

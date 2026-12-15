@@ -284,7 +284,9 @@ function Progress({ view, sent, onBill, onClear }: { view: GuestView; sent: Sent
     const at = view.orders.find((o) => o.id === s.id);
     return at ? [{ ...at, what: s.what }] : [];
   });
-  if (!mine.length) return null;
+  // A waiter may have taken the order. The bill can be asked for from here either way.
+  const bill = !!view.table && view.hasBill;
+  if (!mine.length && !bill) return null;
   return (
     <section className="guest-pad guest-progress" aria-live="polite">
       {[...mine].reverse().map((o) => {
@@ -308,7 +310,7 @@ function Progress({ view, sent, onBill, onClear }: { view: GuestView; sent: Sent
           </div>
         );
       })}
-      {view.table && view.hasBill && (
+      {bill && (
         <button className="btn lg" disabled={view.calls.includes("bill")} onClick={onBill}>
           {view.calls.includes("bill") ? "You have asked for the bill" : "Ask for the bill"}
         </button>

@@ -75,7 +75,7 @@ export function Receipt({ order }: { order: Order }) {
             <span>
               {l.qty} {l.name}
             </span>
-            <span>{l.voided ? "void" : l.comp ? "comp" : amount(lineGross(l), fmt)}</span>
+            <span>{l.voided ? "void" : l.comp ? "free" : amount(lineGross(l), fmt)}</span>
           </div>
           {l.mods.map((m) => (
             <div key={m.id} className="ind">

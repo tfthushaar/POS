@@ -134,6 +134,7 @@ function Asked({ g, ago }: { g: GuestOrder; ago: string }) {
   const locale = usePos((s) => s.settings.locale);
   const me = useMe()!;
   const m = useMoney();
+  const router = useRouter();
   const act = usePos.getState();
   const rows = g.lines.map((l) => {
     const item = items.find((i) => i.id === l.itemId);
@@ -149,6 +150,12 @@ function Asked({ g, ago }: { g: GuestOrder; ago: string }) {
   function yes() {
     const r = act.acceptGuestOrder(g.id, me.id);
     if (!r) toast("Everything on it has sold out. The guest has been told.");
+    else if (r.held) {
+      useSession.getState().setOrder(r.orderId);
+      router.push("/order");
+      close();
+      toast("Something on it needs a choice first. Ask the guest, then Send.");
+    }
     else if (r.short.length) toast(`Sent, but ${r.short.join(" and ")} had sold out. The guest has been told.`);
     else toast(`${orderFrom(g)} · sent to the kitchen`);
   }

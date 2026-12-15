@@ -10,11 +10,15 @@ export interface HoursRow {
   cost: number;
 }
 
-/** Shifts that belong to a trading day: started during it, or in the 12 hours before it opened. */
-export function dayShifts(day: Day, shifts: Shift[], staff: Staff[], now: number): HoursRow[] {
+/**
+ * Shifts that belong to a trading day: started during it, or in the 12 hours before it opened. One from before
+ * the last day closed is that day's, so closing after lunch and opening for dinner counts nobody twice.
+ */
+export function dayShifts(day: Day, days: Day[], shifts: Shift[], staff: Staff[], now: number): HoursRow[] {
   const until = day.closedAt ?? now;
+  const before = Math.max(0, ...days.filter((d) => d.number < day.number).map((d) => d.closedAt ?? 0));
   return shifts
-    .filter((s) => s.start >= day.openedAt - 12 * 3600_000 && s.start <= until)
+    .filter((s) => s.start >= day.openedAt - 12 * 3600_000 && s.start > before && s.start <= until)
     .sort((a, b) => a.start - b.start)
     .map((s) => {
       const person = staff.find((p) => p.id === s.staffId);
@@ -44,24 +48,30 @@ export interface DayReport {
   service: number;
   tax: number;
   taxByRate: { rate: number; tax: number }[];
+  taxAdded: number; // the part of `tax` charged on top, where menu prices do not include it
   rounding: number;
   net: number; // sales without tax, service or rounding
   total: number; // billed, before tips
   tips: number;
   refunds: number;
+  overpaid: number; // handed over beyond the bill and the tip
   collected: number; // money in, tips included, refunds taken off
   byMethod: { method: PayMethod; count: number; amount: number; refunds: number }[];
   cash: { float: number; sales: number; refunds: number; ins: number; outs: number; expected: number };
   items: { name: string; qty: number; revenue: number }[];
   categories: { name: string; revenue: number }[];
   hours: { hour: number; total: number; orders: number }[];
-  staff: { name: string; orders: number; sales: number; tips: number; service: number }[];
+  staff: { id: string; name: string; orders: number; sales: number; tips: number; service: number }[];
   exceptions: Exception[];
   open: Order[];
 }
 
+export function staffName(id: string | null, staff: Staff[]): string {
+  return !id ? "" : id === BY_GUEST ? "Guests' phones" : (staff.find((s) => s.id === id)?.name ?? "Former staff");
+}
+
 export function dayReport(day: Day, all: Order[], staff: Staff[], categories: Category[]): DayReport {
-  const name = (id: string | null) => (!id ? "" : id === BY_GUEST ? "Guests' phones" : (staff.find((s) => s.id === id)?.name ?? "Former staff"));
+  const name = (id: string | null) => staffName(id, staff);
   const orders = all.filter((o) => o.dayId === day.id);
   const paid = orders.filter((o) => o.status === "paid");
 
@@ -75,11 +85,13 @@ export function dayReport(day: Day, all: Order[], staff: Staff[], categories: Ca
     service: 0,
     tax: 0,
     taxByRate: [],
+    taxAdded: 0,
     rounding: 0,
     net: 0,
     total: 0,
     tips: 0,
     refunds: 0,
+    overpaid: 0,
     collected: 0,
     byMethod: [],
     cash: { float: day.float, sales: 0, refunds: 0, ins: 0, outs: 0, expected: 0 },
@@ -119,6 +131,7 @@ export function dayReport(day: Day, all: Order[], staff: Staff[], categories: Ca
     r.discounts += t.discount;
     r.service += t.service;
     r.tax += t.tax;
+    if (!o.pricing.taxInclusive) r.taxAdded += t.tax;
     r.rounding += t.rounding;
     r.total += t.total;
     r.tips += t.tip;
@@ -157,7 +170,8 @@ export function dayReport(day: Day, all: Order[], staff: Staff[], categories: Ca
     hr.orders += 1;
     hours.set(h, hr);
 
-    const who = name(o.staffId);
+    // By person, not by name: two people called Sam each have their own tips.
+    const who = o.staffId;
     const ps = people.get(who) ?? { orders: 0, sales: 0, tips: 0, service: 0 };
     ps.orders += 1;
     ps.sales += t.total;
@@ -190,13 +204,18 @@ export function dayReport(day: Day, all: Order[], staff: Staff[], categories: Ca
   // Same formula whether menu prices include tax or not, because `total` already reflects that.
   r.net = r.total - r.service - r.rounding - r.tax;
   // What was actually handed over, which is more than was billed when someone paid twice.
-  r.collected = [...methods.values()].reduce((s, m) => s + m.amount, 0) - r.refunds;
+  const handed = [...methods.values()].reduce((s, m) => s + m.amount, 0);
+  r.overpaid = handed - r.total - r.tips;
+  r.collected = handed - r.refunds;
   r.taxByRate = [...taxRates.entries()].sort((a, b) => b[0] - a[0]).map(([rate, tax]) => ({ rate, tax }));
   r.byMethod = [...methods.entries()].map(([method, v]) => ({ method, ...v })).sort((a, b) => b.amount - a.amount);
   r.items = [...items.entries()].map(([n, v]) => ({ name: n, ...v })).sort((a, b) => b.revenue - a.revenue || b.qty - a.qty);
   r.categories = [...cats.entries()].map(([n, revenue]) => ({ name: n, revenue })).sort((a, b) => b.revenue - a.revenue);
-  r.hours = [...hours.entries()].map(([hour, v]) => ({ hour, ...v })).sort((a, b) => a.hour - b.hour);
-  r.staff = [...people.entries()].map(([n, v]) => ({ name: n, ...v })).sort((a, b) => b.sales - a.sales);
+  // In the order they were traded, so midnight comes after eleven at night and not before lunch.
+  const first = new Date(day.openedAt).getHours();
+  const since = (hour: number) => (hour - first + 24) % 24;
+  r.hours = [...hours.entries()].map(([hour, v]) => ({ hour, ...v })).sort((a, b) => since(a.hour) - since(b.hour));
+  r.staff = [...people.entries()].map(([id, v]) => ({ id, name: name(id), ...v })).sort((a, b) => b.sales - a.sales);
   r.exceptions.sort((a, b) => a.at - b.at);
   return r;
 }

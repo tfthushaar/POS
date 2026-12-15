@@ -321,7 +321,16 @@ function joined(a: string, b: string, by = ", "): string {
   return a.trim() ? `${a}${by}${more}` : more;
 }
 
-function acceptGuest(s: PosData, x: Ctx, g: GuestOrder, by: string): { orderId: string; short: string[] } | null {
+interface Accepted {
+  orderId: string;
+  short: string[];
+  /** On the bill but not cooking: the menu has changed since, and something now needs a choice. */
+  held: boolean;
+}
+
+const lacksChoice = (s: PosData, g: Pick<GuestOrder, "lines">) => g.lines.some((l) => missingChoices(l.itemId, l.optionIds, s.items, s.modifierGroups).length > 0);
+
+function acceptGuest(s: PosData, x: Ctx, g: GuestOrder, by: string): Accepted | null {
   let o = atTable(s, g.tableId);
   if (!o) {
     const fresh = blankOrder(s, x, g.tableId ? { type: "dine-in", tableId: g.tableId, guests: 2 } : { type: "takeaway", tableId: null, guests: 1 }, by);
@@ -345,12 +354,12 @@ function acceptGuest(s: PosData, x: Ctx, g: GuestOrder, by: string): { orderId: 
     attachGuest(s, x, o);
   }
   syncTickets(s, o);
-  sendLines(s, x, o, lineIds);
+  const sent = sendLines(s, x, o, lineIds);
   g.status = "accepted";
   g.reason = short.length ? `Sold out: ${short.join(", ")}` : "";
   g.orderId = o.id;
   g.lineIds = lineIds;
-  return { orderId: o.id, short };
+  return { orderId: o.id, short, held: sent === 0 };
 }
 
 /* ---------- lists with whole records in them ---------- */
@@ -631,7 +640,6 @@ export const rules = {
       o.closedAt = x.now;
     }
     settle(o, x);
-    if (o.status === "paid" && o.tableId) s.guestCalls = s.guestCalls.filter((c) => c.tableId !== o.tableId);
   },
 
   /** Closes a bill that comes to nothing, because everything on it was given free. */
@@ -846,10 +854,10 @@ export const rules = {
     s.guestOrders.push({ ...g, at: x.now, status: "waiting", reason: "", answeredAt: null, orderId: null, lineIds: [] });
     const mine = s.guestOrders[s.guestOrders.length - 1];
     // An allergy is always read by a person before anything is cooked.
-    if (s.settings.guestAuto && s.currentDayId && !g.allergy.trim()) acceptGuest(s, x, mine, BY_GUEST);
+    if (s.settings.guestAuto && s.currentDayId && !g.allergy.trim() && !lacksChoice(s, g)) acceptGuest(s, x, mine, BY_GUEST);
   },
 
-  acceptGuestOrder(s: PosData, x: Ctx, id: string, by: string): { orderId: string; short: string[] } | null {
+  acceptGuestOrder(s: PosData, x: Ctx, id: string, by: string): Accepted | null {
     const g = s.guestOrders.find((y) => y.id === id);
     return g && g.status === "waiting" ? acceptGuest(s, x, g, by) : null;
   },
@@ -925,7 +933,11 @@ export function apply(state: PosData, op: Op): { state: PosData; result: unknown
   try {
     const next = produce(state, (draft) => {
       const rule = rules[op.kind] as (s: PosData, x: Ctx, ...args: unknown[]) => unknown;
-      result = plain(rule(draft as PosData, x, ...op.args));
+      const s = draft as PosData;
+      const asking = new Set(state.guestCalls.map((c) => c.tableId).filter((t) => atTable(state, t)));
+      result = plain(rule(s, x, ...op.args));
+      // However a bill left its table (paid, voided, moved, freed), whatever that table was asking for went with it.
+      if (asking.size) s.guestCalls = s.guestCalls.filter((c) => !asking.has(c.tableId) || atTable(s, c.tableId));
     });
     return { state: next, result };
   } catch (e) {

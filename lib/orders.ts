@@ -201,14 +201,14 @@ export function ticketsFor(
 const ALLERGY_WORDS: Record<string, string[]> = {
   celery: ["celery", "celeriac"],
   gluten: ["gluten", "wheat", "coeliac", "celiac", "barley", "rye", "oats"],
-  crustaceans: ["crustacean", "shellfish", "prawn", "shrimp", "crab", "lobster"],
-  eggs: ["egg"],
-  fish: ["fish"],
+  crustaceans: ["crustacean", "shellfish", "prawn", "shrimp", "crab", "lobster", "crayfish", "langoustine", "scampi"],
+  eggs: ["egg", "mayo"],
+  fish: ["fish", "anchov", "salmon", "tuna"],
   lupin: ["lupin"],
-  milk: ["milk", "dairy", "lactose"],
-  molluscs: ["mollusc", "shellfish", "squid", "mussel", "oyster", "clam", "calamari"],
+  milk: ["milk", "dairy", "lactose", "cheese", "cream", "butter", "yogurt", "yoghurt"],
+  molluscs: ["mollusc", "shellfish", "squid", "mussel", "oyster", "clam", "calamari", "scallop", "octopus", "cockle", "whelk"],
   mustard: ["mustard"],
-  nuts: ["nut", "almond", "cashew", "walnut", "hazelnut", "pecan", "pistachio"],
+  nuts: ["nut", "almond", "cashew", "walnut", "hazelnut", "pecan", "pistachio", "macadamia"],
   peanuts: ["peanut", "groundnut"],
   sesame: ["sesame"],
   soya: ["soy", "soya"],
@@ -235,7 +235,10 @@ export function allergensIn(note: string): string[] {
     // "shellfish" holds "fish". Remove them before matching that allergen.
     let hay = text;
     if (allergen === "nuts") hay = hay.replace(/peanuts?|groundnuts?|coconuts?|nutmeg|doughnuts?|donuts?/g, " ");
-    if (allergen === "fish") hay = hay.replace(/shellfish/g, " ");
+    if (allergen === "fish") hay = hay.replace(/shellfish|crayfish/g, " ");
+    if (allergen === "milk") hay = hay.replace(/(peanut|almond|cashew|nut) ?butters?|butternut|butter beans?/g, " ");
+    if (allergen === "eggs") hay = hay.replace(/veggies?|eggplants?/g, " ");
+    if (allergen === "gluten") hay = hay.replace(/goats?/g, " ");
     if (words.some((w) => hay.includes(w))) found.push(allergen);
   }
   return found;

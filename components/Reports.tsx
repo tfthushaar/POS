@@ -1,12 +1,12 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { downloadCsv } from "@/lib/csv";
 import { filedDay, filedDays, useLink, type DayRef } from "@/lib/engine";
 import { currencyExponent, money, toMinor } from "@/lib/money";
-import { clock, orderLabel } from "@/lib/orders";
-import { dayReport, dayShifts, type DayReport } from "@/lib/report";
+import { clock, orderLabel, plural } from "@/lib/orders";
+import { dayReport, dayShifts, staffName, type DayReport, type Exception, type HoursRow } from "@/lib/report";
 import { useMe, useNow, useSession } from "@/lib/session";
 import { computeTotals, lineGross, lineUnit } from "@/lib/totals";
 import { usePos } from "@/lib/store";
@@ -14,9 +14,19 @@ import type { Day, Order, PayMethod, Settings } from "@/lib/types";
 import { approve } from "./Approval";
 import { openInbox } from "./Inbox";
 import { printNode } from "./Print";
-import { Modal, Seg, toast, useFmt } from "./ui";
+import { Modal, Seg, toast, useFmt, useMoney } from "./ui";
 
 const METHOD: Record<PayMethod, string> = { card: "Card", cash: "Cash", upi: "UPI", other: "Other" };
+const WHAT: Record<Exception["kind"], string> = { Void: "Void", Comp: "Free", Discount: "Discount", Refund: "Refund", "Void order": "Whole order void" };
+
+type Tab = "day" | "money" | "dishes" | "staff" | "voids";
+const TABS: { value: Tab; label: string }[] = [
+  { value: "day", label: "Overview" },
+  { value: "money", label: "Money" },
+  { value: "dishes", label: "Dishes" },
+  { value: "staff", label: "Staff" },
+  { value: "voids", label: "Voids" },
+];
 
 export default function Reports() {
   const days = usePos((s) => s.days);
@@ -26,6 +36,8 @@ export default function Reports() {
   const [dayId, setDayId] = useState<string | null>(currentDayId ?? days[days.length - 1]?.id ?? null);
   const [older, setOlder] = useState<DayRef[]>([]);
   const [filed, setFiled] = useState<{ day: Day; orders: Order[] } | null>(null);
+  // Kept here so that going from day to day stays on the same tab.
+  const [tab, setTab] = useState<Tab>("day");
 
   // Days from more than two weeks of trading ago are kept online, and fetched when someone picks one.
   useEffect(() => {
@@ -43,6 +55,8 @@ export default function Reports() {
       day={day}
       orders={filed?.orders ?? orders}
       days={refs}
+      tab={tab}
+      onTab={setTab}
       onPick={(id) => {
         if (days.some((d) => d.id === id)) {
           setFiled(null);
@@ -58,19 +72,17 @@ export default function Reports() {
   );
 }
 
-function DayView({ day, orders, days, onPick }: { day: Day; orders: Order[]; days: DayRef[]; onPick: (id: string) => void }) {
+function DayView({ day, orders, days, tab, onTab, onPick }: { day: Day; orders: Order[]; days: DayRef[]; tab: Tab; onTab: (t: Tab) => void; onPick: (id: string) => void }) {
   const staff = usePos((s) => s.staff);
   const categories = usePos((s) => s.categories);
   const settings = usePos((s) => s.settings);
   const shifts = usePos((s) => s.shifts);
   const tables = usePos((s) => s.tables);
   const me = useMe()!;
-  const fmt = useFmt();
-  const m = (n: number) => money(n, fmt);
   const now = useNow(60_000);
   const r = useMemo(() => dayReport(day, orders, staff, categories), [day, orders, staff, categories]);
-  const hours = useMemo(() => dayShifts(day, shifts, staff, now), [day, shifts, staff, now]);
-  const labour = hours.reduce((s, h) => s + h.cost, 0);
+  const trading = usePos((s) => s.days);
+  const hours = useMemo(() => dayShifts(day, trading, shifts, staff, now), [day, trading, shifts, staff, now]);
   const [modal, setModal] = useState<null | "cash" | "close" | "export">(null);
 
   function exportOrders() {
@@ -88,7 +100,7 @@ function DayView({ day, orders, days, onPick }: { day: Day; orders: Order[]; day
           o.status,
           o.type,
           orderLabel(o, tables),
-          staff.find((s) => s.id === o.staffId)?.name ?? "",
+          staffName(o.staffId, staff),
           l.name,
           l.mods.map((x) => x.name).join("; "),
           l.qty,
@@ -115,38 +127,38 @@ function DayView({ day, orders, days, onPick }: { day: Day; orders: Order[]; day
   const live = !day.closedAt;
   const openId = usePos((s) => s.currentDayId);
   const who = (id: string | null) => staff.find((s) => s.id === id)?.name ?? "Former staff";
-  const maxHour = Math.max(1, ...r.hours.map((h) => h.total));
+  const date = (at: number, o: Intl.DateTimeFormatOptions) => new Date(at).toLocaleDateString(settings.locale, o);
+  const dayName = (d: DayRef) => {
+    const on = date(d.openedAt, { weekday: "short", day: "numeric", month: "short" });
+    // A place can open twice on one date.
+    return days.some((x) => x.id !== d.id && date(x.openedAt, {}) === date(d.openedAt, {})) ? `${on} · day ${d.number}` : on;
+  };
 
   return (
-    <div className="page">
+    <div className="page report">
       <div className="page-head">
         <div className="col" style={{ gap: 2 }}>
-          <h1 className="h1">{live ? "Today" : `Day ${day.number}`}</h1>
+          <h1 className="h1">{date(day.openedAt, { weekday: "long", day: "numeric", month: "long" })}</h1>
           <div className="mute small">
-            Opened {new Date(day.openedAt).toLocaleString(settings.locale, { weekday: "short", hour: "2-digit", minute: "2-digit" })} by {who(day.openedBy)}
+            {live ? "Opened" : `Day ${day.number} · opened`} {clock(day.openedAt, settings.locale)} by {who(day.openedBy)}
             {day.closedAt ? ` · closed ${clock(day.closedAt, settings.locale)} by ${who(day.closedBy)}` : ""}
           </div>
         </div>
         <div className="row wrap">
           {days.length > 1 && (
-            <select className="select" style={{ width: 190 }} value={day.id} onChange={(e) => onPick(e.target.value)}>
+            <select className="select" aria-label="Day" value={day.id} onChange={(e) => onPick(e.target.value)}>
               {days.map((d) => (
                 <option key={d.id} value={d.id}>
-                  {d.id !== openId ? `Day ${d.number} · ${new Date(d.openedAt).toLocaleDateString(settings.locale)}` : "Today"}
+                  {d.id === openId ? "Today" : dayName(d)}
                 </option>
               ))}
             </select>
           )}
-          {live && (
-            <button className="btn" onClick={() => setModal("cash")}>
-              Cash in or out
-            </button>
-          )}
+          <button className="btn" onClick={() => printNode(<ReportSlip r={r} day={day} settings={settings} />)}>
+            Print
+          </button>
           <button className="btn" onClick={() => setModal("export")}>
             Export
-          </button>
-          <button className="btn" onClick={() => printNode(<ReportSlip r={r} day={day} settings={settings} />)}>
-            {live ? "Print X report" : "Print Z report"}
           </button>
           {live && (
             <button className="btn primary" onClick={() => setModal("close")}>
@@ -156,212 +168,15 @@ function DayView({ day, orders, days, onPick }: { day: Day; orders: Order[]; day
         </div>
       </div>
 
-      <div className="stats">
-        <Stat label="Net sales" value={m(r.net)} />
-        <Stat label="Orders" value={String(r.orders)} />
-        <Stat label="Average order" value={m(r.orders ? Math.round(r.total / r.orders) : 0)} />
-        <Stat label="Guests seated" value={String(r.guests)} />
-        <Stat label="Tips and service" value={m(r.tips + r.service)} />
-        {labour > 0 && <Stat label={`Staff cost${r.net > 0 ? ` · ${Math.round((labour / r.net) * 100)}% of sales` : ""}`} value={m(labour)} />}
+      <div className="report-tabs">
+        <Seg value={tab} onChange={onTab} options={TABS} />
       </div>
 
-      {r.open.length > 0 && live && (
-        <div className="note" style={{ marginBottom: 24 }}>
-          {r.open.length} open {r.open.length === 1 ? "order is" : "orders are"} not in these figures yet.
-        </div>
-      )}
-
-      <div className="cols">
-        <section className="section">
-          <h2 className="h2">Sales</h2>
-          <div className="kv">
-            <Row k="Gross sales" v={m(r.gross)} />
-            <Row k="Discounts" v={`-${m(r.discounts)}`} sub />
-            <Row k={`Net sales, without ${settings.taxLabel}`} v={m(r.net)} />
-            {r.service > 0 && <Row k={settings.serviceLabel} v={m(r.service)} />}
-            {r.taxByRate.map((t) => (
-              <Row key={t.rate} k={`${settings.taxLabel} ${t.rate}%`} v={m(t.tax)} />
-            ))}
-            {r.rounding !== 0 && <Row k="Rounding" v={m(r.rounding)} sub />}
-            <Row k="Billed" v={m(r.total)} total />
-            <Row k="Tips" v={m(r.tips)} />
-            <Row k="Refunds" v={`-${m(r.refunds)}`} />
-            <Row k="Money taken" v={m(r.collected)} total />
-          </div>
-          <div className="kv">
-            <Row k="Comps, at menu price" v={m(r.comps)} sub />
-            <Row k="Voids, at menu price" v={m(r.voids)} sub />
-          </div>
-        </section>
-
-        <section className="section">
-          <h2 className="h2">Payments</h2>
-          <div className="kv">
-            {r.byMethod.length === 0 && <div className="sub"><span>No payments yet</span><span /></div>}
-            {r.byMethod.map((p) => (
-              <Row key={p.method} k={`${METHOD[p.method]} · ${p.count}`} v={m(p.amount - p.refunds)} />
-            ))}
-          </div>
-          <h2 className="h2" style={{ marginTop: 12 }}>Cash drawer</h2>
-          <div className="kv">
-            <Row k="Opening float" v={m(r.cash.float)} />
-            <Row k="Cash taken" v={m(r.cash.sales)} />
-            {r.cash.refunds > 0 && <Row k="Cash refunds" v={`-${m(r.cash.refunds)}`} />}
-            {r.cash.ins > 0 && <Row k="Paid in" v={m(r.cash.ins)} />}
-            {r.cash.outs > 0 && <Row k="Paid out" v={`-${m(r.cash.outs)}`} />}
-            <Row k="Should be in the drawer" v={m(r.cash.expected)} total />
-            {day.counted != null && (
-              <>
-                <Row k="Counted" v={m(day.counted)} />
-                <Row k="Over or short" v={m(day.counted - r.cash.expected)} total />
-              </>
-            )}
-          </div>
-          {day.cashMoves.length > 0 && (
-            <div className="kv">
-              {day.cashMoves.map((c) => (
-                <Row key={c.id} sub k={`${clock(c.at, settings.locale)} · ${c.kind === "in" ? "In" : "Out"} · ${c.reason} · ${who(c.by)}`} v={`${c.kind === "out" ? "-" : ""}${m(c.amount)}`} />
-              ))}
-            </div>
-          )}
-        </section>
-
-        <section className="section">
-          <h2 className="h2">Best sellers</h2>
-          <table className="data">
-            <thead>
-              <tr>
-                <th>Item</th>
-                <th className="right">Sold</th>
-                <th className="right">Sales</th>
-              </tr>
-            </thead>
-            <tbody>
-              {r.items.slice(0, 10).map((i) => (
-                <tr key={i.name}>
-                  <td>{i.name}</td>
-                  <td className="right num">{i.qty}</td>
-                  <td className="right num">{m(i.revenue)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </section>
-
-        <section className="section">
-          <h2 className="h2">By hour</h2>
-          <div className="bars">
-            {r.hours.length === 0 && <div className="faint">No sales yet</div>}
-            {r.hours.map((h) => (
-              <div key={h.hour} className="barrow">
-                <span className="num mute">{String(h.hour).padStart(2, "0")}:00</span>
-                <div className="bartrack">
-                  <div className="barfill" style={{ width: `${(h.total / maxHour) * 100}%` }} />
-                </div>
-                <span className="num right">{m(h.total)}</span>
-              </div>
-            ))}
-          </div>
-          <h2 className="h2" style={{ marginTop: 12 }}>By category</h2>
-          <div className="kv">
-            {r.categories.map((c) => (
-              <Row key={c.name} k={c.name} v={m(c.revenue)} />
-            ))}
-          </div>
-        </section>
-
-        <section className="section">
-          <h2 className="h2">Staff</h2>
-          <table className="data">
-            <thead>
-              <tr>
-                <th>Name</th>
-                <th className="right">Orders</th>
-                <th className="right">Sales</th>
-                <th className="right">Tips</th>
-                <th className="right">Service</th>
-              </tr>
-            </thead>
-            <tbody>
-              {r.staff.map((s) => (
-                <tr key={s.name}>
-                  <td>{s.name}</td>
-                  <td className="right num">{s.orders}</td>
-                  <td className="right num">{m(s.sales)}</td>
-                  <td className="right num">{m(s.tips)}</td>
-                  <td className="right num">{m(s.service)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          {settings.region === "GB" && (
-            <div className="faint small">Tips and service charge are owed to staff in full. Keep these records for 3 years.</div>
-          )}
-          <h2 className="h2" style={{ marginTop: 12 }}>Hours</h2>
-          {hours.length === 0 ? (
-            <div className="faint small">Nobody clocked in. Staff clock in from the PIN screen.</div>
-          ) : (
-            <table className="data">
-              <thead>
-                <tr>
-                  <th>Name</th>
-                  <th>In</th>
-                  <th>Out</th>
-                  <th className="right">Hours</th>
-                  <th className="right">Cost</th>
-                </tr>
-              </thead>
-              <tbody>
-                {hours.map((h, i) => (
-                  <tr key={i}>
-                    <td>{h.name}</td>
-                    <td className="num mute">{clock(h.start, settings.locale)}</td>
-                    <td className="num mute">{h.end ? clock(h.end, settings.locale) : "still in"}</td>
-                    <td className="right num">{h.hours.toFixed(1)}</td>
-                    <td className="right num">{h.cost ? m(h.cost) : "-"}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-        </section>
-
-        <section className="section" style={{ gridColumn: "1 / -1" }}>
-          <h2 className="h2">Voids, comps, discounts and refunds</h2>
-          {r.exceptions.length === 0 ? (
-            <div className="faint">None today.</div>
-          ) : (
-            <table className="data">
-              <thead>
-                <tr>
-                  <th>Time</th>
-                  <th>Type</th>
-                  <th>Order</th>
-                  <th>What</th>
-                  <th>Reason</th>
-                  <th>By</th>
-                  <th>Approved</th>
-                  <th className="right">Value</th>
-                </tr>
-              </thead>
-              <tbody>
-                {r.exceptions.map((e, i) => (
-                  <tr key={i}>
-                    <td className="num mute">{clock(e.at, settings.locale)}</td>
-                    <td>{e.kind}</td>
-                    <td className="num">#{e.orderNumber}</td>
-                    <td>{e.what}</td>
-                    <td className="mute">{e.reason}</td>
-                    <td>{e.by}</td>
-                    <td className="mute">{e.approvedBy || "-"}</td>
-                    <td className="right num">{m(e.amount)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-        </section>
-      </div>
+      {tab === "day" && <Overview r={r} hours={hours} live={live} onTab={onTab} />}
+      {tab === "money" && <Money r={r} day={day} settings={settings} who={who} onCash={live ? () => setModal("cash") : undefined} />}
+      {tab === "dishes" && <Dishes r={r} />}
+      {tab === "staff" && <People r={r} hours={hours} settings={settings} />}
+      {tab === "voids" && <Voids r={r} settings={settings} />}
 
       {modal === "cash" && <CashMoveModal onClose={() => setModal(null)} />}
       {modal === "export" && (
@@ -393,6 +208,259 @@ function DayView({ day, orders, days, onPick }: { day: Day; orders: Order[]; day
   );
 }
 
+/** The one question an owner opens this page with: how did the day go? Everything else is a tab away. */
+function Overview({ r, hours, live, onTab }: { r: DayReport; hours: HoursRow[]; live: boolean; onTab: (t: Tab) => void }) {
+  const m = useMoney();
+  const labour = hours.reduce((s, h) => s + h.cost, 0);
+  const maxHour = Math.max(1, ...r.hours.map((h) => h.total));
+  const left = r.open.reduce((s, o) => s + Math.max(0, computeTotals(o).balance), 0);
+  return (
+    <>
+      <div className="hero">
+        <div className="label">Money taken</div>
+        <div className="hero-sum">{m(r.collected)}</div>
+        <div className="mute">
+          {r.orders === 0
+            ? "No bills paid yet."
+            : `${plural(r.orders, "order")}${r.guests ? `, ${plural(r.guests, "guest")} at tables` : ""}. The average bill was ${m(Math.round(r.total / r.orders))}.`}
+        </div>
+        {live && r.open.length > 0 && (
+          <div className="mute">
+            {plural(r.open.length, "more order")} still open, with {m(left)} to pay.
+          </div>
+        )}
+      </div>
+
+      {(r.orders > 0 || labour > 0) && (
+        <div className="stats">
+          {r.byMethod.map((p) => (
+            <Stat key={p.method} label={METHOD[p.method]} value={m(p.amount - p.refunds)} />
+          ))}
+          <Stat label="Tips and service" value={m(r.tips + r.service)} />
+          {labour > 0 && <Stat label={`Staff cost${r.net > 0 ? ` · ${Math.round((labour / r.net) * 100)}% of sales` : ""}`} value={m(labour)} />}
+        </div>
+      )}
+
+      {r.orders > 0 && (
+        <div className="cols">
+          <Section title="Sales by hour">
+            <div className="bars">
+              {r.hours.map((h) => (
+                <div key={h.hour} className="barrow" title={plural(h.orders, "order")}>
+                  <span className="num mute">{String(h.hour).padStart(2, "0")}:00</span>
+                  <div className="bartrack">
+                    <div className="barfill" style={{ width: `${(h.total / maxHour) * 100}%` }} />
+                  </div>
+                  <span className="num right">{m(h.total)}</span>
+                </div>
+              ))}
+            </div>
+          </Section>
+          <Section title="Best sellers" action={<button className="link" onClick={() => onTab("dishes")}>All dishes</button>}>
+            <div className="kv">
+              {r.items.slice(0, 5).map((i) => (
+                <Row key={i.name} k={`${i.qty} × ${i.name}`} v={m(i.revenue)} />
+              ))}
+            </div>
+          </Section>
+        </div>
+      )}
+    </>
+  );
+}
+
+/** Each list adds up from top to bottom, and leaves out whatever did not happen that day. */
+function Money({ r, day, settings, who, onCash }: { r: DayReport; day: Day; settings: Settings; who: (id: string | null) => string; onCash?: () => void }) {
+  const m = useMoney();
+  const off = (n: number) => `-${m(n)}`;
+  return (
+    <div className="cols">
+      <Section title="Money taken">
+        <div className="kv">
+          <Row k="Sales at menu prices" v={m(r.gross)} />
+          {r.discounts > 0 && <Row k="Discounts" v={off(r.discounts)} />}
+          {r.service > 0 && <Row k={settings.serviceLabel} v={m(r.service)} />}
+          {r.taxAdded > 0 && <Row k={settings.taxLabel} v={m(r.taxAdded)} />}
+          {r.rounding !== 0 && <Row k="Rounding" v={m(r.rounding)} />}
+          {r.tips > 0 && <Row k="Tips" v={m(r.tips)} />}
+          {r.overpaid !== 0 && <Row k="Paid over the bill" v={m(r.overpaid)} />}
+          {r.refunds > 0 && <Row k="Refunds" v={off(r.refunds)} />}
+          <Row k="Money taken" v={m(r.collected)} total />
+        </div>
+      </Section>
+
+      <Section title="How people paid">
+        <div className="kv">
+          {r.byMethod.length === 0 && <div className="sub"><span>No payments yet</span><span /></div>}
+          {r.byMethod.map((p) => (
+            <Row key={p.method} k={`${METHOD[p.method]} · ${plural(p.count, "payment")}`} v={m(p.amount - p.refunds)} />
+          ))}
+        </div>
+      </Section>
+
+      <Section title={`${settings.taxLabel}, for your accountant`}>
+        <div className="kv">
+          <Row k={`Net sales, without ${settings.taxLabel}`} v={m(r.net)} />
+          {r.taxByRate.map((t) => (
+            <Row key={t.rate} k={`${settings.taxLabel} ${t.rate}%`} v={m(t.tax)} />
+          ))}
+          {r.service > 0 && <Row k={settings.serviceLabel} v={m(r.service)} />}
+          {r.rounding !== 0 && <Row k="Rounding" v={m(r.rounding)} />}
+          <Row k="Billed, before tips and refunds" v={m(r.total)} total />
+        </div>
+      </Section>
+
+      <Section title="Cash drawer" action={onCash && <button className="btn sm" onClick={onCash}>Cash in or out</button>}>
+        <div className="kv">
+          <Row k="Opening float" v={m(r.cash.float)} />
+          <Row k="Cash taken" v={m(r.cash.sales)} />
+          {r.cash.refunds > 0 && <Row k="Cash refunds" v={off(r.cash.refunds)} />}
+          {day.cashMoves.map((c) => (
+            <Row key={c.id} k={`${c.kind === "in" ? "Paid in" : "Paid out"}: ${c.reason}`} note={`${clock(c.at, settings.locale)} · ${who(c.by)}`} v={c.kind === "out" ? off(c.amount) : m(c.amount)} />
+          ))}
+          <Row k="Should be in the drawer" v={m(r.cash.expected)} total />
+          {day.counted != null && (
+            <>
+              <Row k="Counted" v={m(day.counted)} />
+              <Row k={day.counted === r.cash.expected ? "Exactly right" : day.counted > r.cash.expected ? "Over" : "Short"} v={m(Math.abs(day.counted - r.cash.expected))} total />
+            </>
+          )}
+        </div>
+      </Section>
+    </div>
+  );
+}
+
+function Dishes({ r }: { r: DayReport }) {
+  const m = useMoney();
+  if (r.items.length === 0) return <div className="empty">Nothing sold yet.</div>;
+  return (
+    <div className="cols">
+      <Section title="Every dish sold">
+        <table className="data flush">
+          <thead>
+            <tr>
+              <th>Dish</th>
+              <th className="right">Sold</th>
+              <th className="right">Sales</th>
+            </tr>
+          </thead>
+          <tbody>
+            {r.items.map((i) => (
+              <tr key={i.name}>
+                <td>{i.name}</td>
+                <td className="right num">{i.qty}</td>
+                <td className="right num">{m(i.revenue)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </Section>
+      <Section title="By category">
+        <div className="kv">
+          {r.categories.map((c) => (
+            <Row key={c.name} k={c.name} v={m(c.revenue)} />
+          ))}
+        </div>
+      </Section>
+    </div>
+  );
+}
+
+function People({ r, hours, settings }: { r: DayReport; hours: HoursRow[]; settings: Settings }) {
+  const m = useMoney();
+  const service = r.service > 0;
+  const worked = hours.reduce((s, h) => s + h.hours, 0);
+  const cost = hours.reduce((s, h) => s + h.cost, 0);
+  return (
+    <div className="cols">
+      <Section title="Sales and tips">
+        {r.staff.length === 0 ? (
+          <div className="mute small">No bills paid yet.</div>
+        ) : (
+          <table className="data flush">
+            <thead>
+              <tr>
+                <th>Name</th>
+                <th className="right">Orders</th>
+                <th className="right">Sales</th>
+                <th className="right">Tips</th>
+                {service && <th className="right">Service</th>}
+              </tr>
+            </thead>
+            <tbody>
+              {r.staff.map((s) => (
+                <tr key={s.id}>
+                  <td>{s.name}</td>
+                  <td className="right num">{s.orders}</td>
+                  <td className="right num">{m(s.sales)}</td>
+                  <td className="right num">{m(s.tips)}</td>
+                  {service && <td className="right num">{m(s.service)}</td>}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+        {settings.region === "GB" && <div className="mute small">By law, tips and service charge go to staff in full. Keep these records for 3 years.</div>}
+      </Section>
+
+      <Section title="Hours">
+        {hours.length === 0 ? (
+          <div className="mute small">Nobody clocked in. Staff clock in from the PIN screen.</div>
+        ) : (
+          <div className="kv">
+            {hours.map((h, i) => (
+              <Row key={i} k={h.name} note={`${clock(h.start, settings.locale)} to ${h.end ? clock(h.end, settings.locale) : "now"}`} v={`${h.hours.toFixed(1)} h${h.cost ? ` · ${m(h.cost)}` : ""}`} />
+            ))}
+            <Row k="Total" v={`${worked.toFixed(1)} h${cost ? ` · ${m(cost)}` : ""}`} total />
+          </div>
+        )}
+      </Section>
+    </div>
+  );
+}
+
+function Voids({ r, settings }: { r: DayReport; settings: Settings }) {
+  const m = useMoney();
+  if (r.exceptions.length === 0) return <div className="empty">No voids, free dishes, discounts or refunds.</div>;
+  return (
+    <div className="cols">
+      <Section title="In total">
+        <div className="kv">
+          <Row k="Voids" v={m(r.voids)} />
+          <Row k="Given free" v={m(r.comps)} />
+          <Row k="Discounts" v={m(r.discounts)} />
+          <Row k="Refunds" v={m(r.refunds)} />
+        </div>
+      </Section>
+      <Section title="One by one">
+        <div className="kv">
+          {r.exceptions.map((e, i) => (
+            <Row
+              key={i}
+              k={e.kind === "Void order" || e.kind === "Refund" ? `${WHAT[e.kind]}: ${e.what.replace(/^Order /, "")}` : `${WHAT[e.kind]}: ${e.what}, #${e.orderNumber}`}
+              note={`${e.reason} · ${clock(e.at, settings.locale)} · ${e.by}${e.approvedBy && e.approvedBy !== e.by ? `, approved by ${e.approvedBy}` : ""}`}
+              v={m(e.amount)}
+            />
+          ))}
+        </div>
+      </Section>
+    </div>
+  );
+}
+
+function Section({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
+  return (
+    <section className="section">
+      <div className="section-head">
+        <h2 className="h2">{title}</h2>
+        {action}
+      </div>
+      {children}
+    </section>
+  );
+}
+
 function Stat({ label, value }: { label: string; value: string }) {
   return (
     <div className="stat">
@@ -402,10 +470,13 @@ function Stat({ label, value }: { label: string; value: string }) {
   );
 }
 
-function Row({ k, v, sub, total }: { k: string; v: string; sub?: boolean; total?: boolean }) {
+function Row({ k, v, note, total }: { k: string; v: string; note?: string; total?: boolean }) {
   return (
-    <div className={total ? "total" : sub ? "sub" : ""}>
-      <span>{k}</span>
+    <div className={total ? "total" : ""}>
+      <span>
+        {k}
+        {note && <span className="row-note">{note}</span>}
+      </span>
       <span className="num">{v}</span>
     </div>
   );
@@ -554,7 +625,7 @@ function ReportSlip({ r, day, settings }: { r: DayReport; day: Day; settings: Se
       {day.counted != null && line("Counted", a(day.counted))}
       {day.counted != null && line("Over/short", a(day.counted - r.cash.expected), true)}
       <hr />
-      {line("Comps", a(r.comps))}
+      {line("Given free", a(r.comps))}
       {line("Voids", a(r.voids))}
     </div>
   );

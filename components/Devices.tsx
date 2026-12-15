@@ -76,7 +76,8 @@ function LinkedDevices() {
   async function share() {
     setBusy(true);
     try {
-      setRecovery(await shareVenue());
+      const code = await shareVenue();
+      if (!DEMO) setRecovery(code); // nothing in the demo is worth recovering
       setLinking(true);
     } catch (e) {
       sorry(e);
@@ -131,19 +132,21 @@ function LinkedDevices() {
           </button>
         ))}
       </div>
-      <div>
-        <button
-          className="btn sm"
-          disabled={!online}
-          onClick={async () => {
-            const ok = await approve({ title: "Make a new recovery code?", detail: "The old one stops working.", reasons: [], needManager: true, confirm: true, okLabel: "Make a new code", me });
-            if (!ok) return;
-            await askVenue<{ recovery: string }>({ do: "recovery" }).then((r) => setRecovery(r.recovery), sorry);
-          }}
-        >
-          New recovery code
-        </button>
-      </div>
+      {!DEMO && (
+        <div>
+          <button
+            className="btn sm"
+            disabled={!online}
+            onClick={async () => {
+              const ok = await approve({ title: "Make a new recovery code?", detail: "The old one stops working.", reasons: [], needManager: true, confirm: true, okLabel: "Make a new code", me });
+              if (!ok) return;
+              await askVenue<{ recovery: string }>({ do: "recovery" }).then((r) => setRecovery(r.recovery), sorry);
+            }}
+          >
+            New recovery code
+          </button>
+        </div>
+      )}
 
       {linking && (
         <LinkModal
@@ -343,12 +346,12 @@ function DataGroup() {
         <button className="btn" disabled={busy} onClick={() => void exportData()}>
           {busy ? "Getting everything" : "Export all data"}
         </button>
-        {demo && !venue && (
+        {demo && !venue && !DEMO && (
           <button className="btn" onClick={openWelcome}>
             Set up my own restaurant
           </button>
         )}
-        {(demo || DEMO) && !venue && (
+        {demo && !venue && (
             <button
               className="btn"
               onClick={async () => {
@@ -358,7 +361,7 @@ function DataGroup() {
                 toast("Demo data restored");
               }}
             >
-              {demo ? "Reset demo data" : "Back to the demo restaurant"}
+              Reset demo data
             </button>
         )}
       </div>

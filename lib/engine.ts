@@ -284,9 +284,9 @@ export function replaceAll(next: PosData) {
   saveAlone();
 }
 
-/** Back to the first screen, from the demo, to set up a real restaurant or join one. */
+/** Back to the first screen, from looking round the example, to set up a real restaurant or join one. */
 export function openWelcome() {
-  if (!useLink.getState().venue) say({ stage: "welcome" });
+  if (!DEMO && !useLink.getState().venue) say({ stage: "welcome" });
 }
 
 export function closeWelcome() {
@@ -334,10 +334,11 @@ export function start() {
   });
 
   void begin();
+  watchDemo();
 }
 
-/** The demo's day is set around the hour it was made. Come back tomorrow and it starts on a fresh one. */
-const staleDemo = (d: PosData) => DEMO && !!d.settings.demo && !d.days.some((x) => Date.now() - x.openedAt < 16 * 3600_000);
+/** On the public demo, only the made-up restaurant runs, and only for so long. Then it starts on a fresh one. */
+const staleDemo = (d: PosData) => DEMO && !(d.settings.demo && (d.settings.demoEnds ?? 0) > Date.now());
 
 async function begin() {
   const venue = localStorage.getItem(LINK);
@@ -358,6 +359,11 @@ async function begin() {
   if (!DEMO) return say({ stage: "welcome" });
   replaceAll(createSeed());
   say({ stage: "ready" });
+}
+
+/** Also for a demo left open: checked now and then, not only when the page loads. */
+function watchDemo() {
+  if (DEMO) setInterval(() => useLink.getState().stage === "ready" && !useLink.getState().venue && staleDemo(data) && location.reload(), 5 * 60_000);
 }
 
 async function beginLinked(venue: string) {

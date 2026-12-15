@@ -4,7 +4,7 @@ A till for restaurants, cafes and bars that anyone can pick up on their first sh
 
 Every screen does one job, in plain words. There are no icons to decode and no menus hidden inside menus. A new member of staff can take an order, send it to the kitchen and take payment without being shown how.
 
-**Try it:** [restaurant-pos-lilac-gamma.vercel.app](https://restaurant-pos-lilac-gamma.vercel.app). Sign in with a demo PIN: **1234** (manager), **1111** (server) or **0000** (kitchen), or open the **Customer** links beside them to order as a guest would on their own phone. The demo is a small London bistro, partway through an evening, with tables seated, food cooking, bookings due and guests ordering from their phones. **What to try**, at the top of the screen, takes you straight to each thing it can do.
+**Try it:** [restaurant-pos-lilac-gamma.vercel.app](https://restaurant-pos-lilac-gamma.vercel.app). Tap **Manager**, **Server** or **Kitchen** to see it as they do, or **Customer** to order from a table as a guest would on their own phone. The demo is a small London bistro, partway through an evening, with tables seated, food cooking, bookings due and guests ordering from their phones. **What to try**, at the top of the screen, takes you straight to each thing it can do. Press anything: the demo starts afresh each day.
 
 ![The order screen: menu in the middle, the ticket for table 7 on the right with a nut allergy shown](docs/order.png)
 
@@ -65,10 +65,12 @@ Every screen does one job, in plain words. There are no icons to decode and no m
 
 ### End of day
 
-- Reports for the day: sales, VAT, service charge, tips, payments, best sellers, sales by hour and by category, staff, and every discount, void and refund.
+- Reports open on one figure: the money taken, with sales by hour and the best sellers under it. Everything else is one tap away: VAT, payments and the cash drawer, every dish sold, each person's sales, tips and hours, and every discount, void and refund.
 - Cash drawer: opening float, money paid in and out (with reasons), and what the drawer should hold.
 - Close the day with a blind count: staff count the drawer before they see what it should hold.
-- Print an X report during the day and a Z report at close. Export orders, items and staff hours as spreadsheet (CSV) files.
+- Print the day so far (an X report) at any time, and a Z report at close. Export orders, items and staff hours as spreadsheet (CSV) files.
+
+![The report for the day: money taken, how it was paid, sales by hour and best sellers](docs/reports.png)
 
 ### Staff
 
@@ -104,7 +106,7 @@ One tap switches to settings for **India** (GST added on top and split into CGST
 
 ## Ready in five minutes
 
-1. Open the address on any device and answer four questions: the restaurant's name, yours with a PIN, how many tables, and the menu. Paste your menu from your website or a document and it is read for you, or start from an example.
+1. Open your till's address on any device and answer four questions: the restaurant's name, yours with a PIN, how many tables, and the menu. Paste your menu from your website or a document and it is read for you, or start from an example.
 2. Write down the recovery code. It gets you back in if every device is lost.
 3. On the next device, scan the code the till shows you. That is all linking takes.
 
@@ -121,10 +123,8 @@ Without AI, everything else works as normal and menu import still reads simple l
 
 ---
 
-## Putting it online
+## Using it in your restaurant
 
-[GO-LIVE.md](GO-LIVE.md) has the steps for a real restaurant. None of them is programming.
+The public address is a demonstration. It cannot be set up for a real restaurant, and it clears itself daily. A till of your own comes with its own address, its own database and your menu loaded.
 
-To work on the code: Node.js 20.9 or later, `npm install`, then `npm run dev` and open `http://localhost:3000`. `.env.example` explains the settings, all of them optional. `npm test` runs the checks.
-
-Built with Next.js and React.
+All rights reserved. The code is not licensed for use, copying or hosting without written permission.

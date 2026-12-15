@@ -2,7 +2,7 @@ import { createHash, randomBytes, randomInt } from "node:crypto";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { after } from "next/server";
 import { DATA_VERSION, migrate } from "../migrate";
-import { DEMO } from "../mode";
+import { DEMO, DEMO_LINKED_MS } from "../mode";
 import { apply, isRule, type Op } from "../rules";
 import type { Day, Order, PosData } from "../types";
 import { db } from "./db";
@@ -49,7 +49,11 @@ export async function seatOf(req: Request): Promise<Seat | null> {
   const known = seats.get(key);
   if (known && known.until > Date.now()) return known.seat;
   const client = await db();
-  const r = await client.execute({ sql: "SELECT id, venue, seen_at FROM devices WHERE token = ? AND removed_at IS NULL", args: [key] });
+  // A demo restaurant stops after a day, for every device on it.
+  const r = await client.execute({
+    sql: "SELECT d.id, d.venue, d.seen_at FROM devices d JOIN venues v ON v.id = d.venue WHERE d.token = ? AND d.removed_at IS NULL AND v.created_at >= ?",
+    args: [key, DEMO ? Date.now() - DEMO_LINKED_MS : 0],
+  });
   const row = r.rows[0];
   const seat = row ? { venue: String(row.venue), device: String(row.id) } : null;
   if (seats.size > 2000) seats.clear();
@@ -123,14 +127,10 @@ export async function createVenue(name: string, data: PosData, version: number, 
   return { venue, recovery, ...(await addDevice(venue, deviceName)) };
 }
 
-/** On the public demo only: restaurants made while trying it out go once no device has opened them for a week. */
+/** On the public demo only: yesterday's demo restaurants are cleared away. */
 export async function clearDemos() {
   const client = await db();
-  const old = await client.execute({
-    sql: `SELECT id FROM venues v WHERE created_at < :before
-          AND NOT EXISTS (SELECT 1 FROM devices d WHERE d.venue = v.id AND d.removed_at IS NULL AND d.seen_at >= :before) LIMIT 20`,
-    args: { before: Date.now() - 7 * 86400_000 },
-  });
+  const old = await client.execute({ sql: "SELECT id FROM venues WHERE created_at < ? LIMIT 20", args: [Date.now() - DEMO_LINKED_MS] });
   for (const { id } of old.rows) {
     const venue = String(id);
     await client.batch(

@@ -11,7 +11,7 @@ import { DEMO } from "@/lib/mode";
 import { clock, plural } from "@/lib/orders";
 import { useMe, useSession } from "@/lib/session";
 import { usePos } from "@/lib/store";
-import type { Role } from "@/lib/types";
+import type { Role, Staff } from "@/lib/types";
 import { ApprovalHost } from "./Approval";
 import { DemoGuideHost, openGuide } from "./DemoGuide";
 import { GuestAlerts, InboxButton, InboxHost, useWaiting } from "./Inbox";
@@ -228,15 +228,13 @@ function Lock() {
   const name = usePos((s) => s.settings.businessName);
   const locale = usePos((s) => s.settings.locale);
   const demo = usePos((s) => !!s.settings.demo);
-  // The demo also lets a visitor be the customer: a table to order from, and the collection page.
-  const guestTable = usePos((s) => (s.settings.guestTables ? s.tables[4] ?? s.tables[0] : undefined));
-  const guestCollection = usePos((s) => s.settings.guestCollection);
   const venue = useLink((s) => s.venue);
   const online = useLink((s) => s.online);
   const waiting = useLink((s) => s.waiting);
   const fromGuests = useWaiting();
   const [forgot, setForgot] = useState(false);
   const signIn = useSession((s) => s.signIn);
+  const router = useRouter();
   const [clocking, setClocking] = useState(false);
   const [said, setSaid] = useState<string | null>(null);
 
@@ -250,9 +248,47 @@ function Lock() {
     return () => clearTimeout(t);
   }, [said]);
 
+  function enter(s: Staff) {
+    signIn(s.id);
+    // Only nudge people who clock in at all, so places that do not track hours never see it.
+    const { shifts } = usePos.getState();
+    const on = (list: typeof shifts) => list.some((x) => x.staffId === s.id && x.end == null);
+    if (!shifts.some((x) => x.staffId === s.id) || on(shifts)) return;
+    toast("You are not clocked in", {
+      label: "Clock in",
+      run: () => {
+        if (!on(usePos.getState().shifts)) usePos.getState().clock(s.id);
+      },
+    });
+  }
+
   return (
     <div className="lock">
       <div className="lock-inner">
+        {demo && (
+          <div className="col" style={{ gap: 8, width: "100%" }}>
+            <div className="mute" style={{ textAlign: "center" }}>Try it as</div>
+            <div className="roles">
+              {staff.filter((s) => staff.find((x) => x.role === s.role) === s).map((s) => (
+                <button
+                  key={s.id}
+                  className="btn"
+                  onClick={() => {
+                    router.replace(s.role === "kitchen" ? "/kitchen" : "/order");
+                    enter(s);
+                  }}
+                >
+                  <span>{ROLE_LABEL[s.role]}</span>
+                  <span className="mute num">PIN {s.pin}</span>
+                </button>
+              ))}
+              <a className="btn" href="/customer" target="_blank" rel="noreferrer">
+                <span>Customer</span>
+                <span className="mute">On their own phone</span>
+              </a>
+            </div>
+          </div>
+        )}
         <div className="col" style={{ alignItems: "center", gap: 4 }}>
           <div className="h1">{name}</div>
           <div className={said ? "strong" : "mute"} role="status">
@@ -270,18 +306,7 @@ function Lock() {
               setSaid(`${s.name} clocked ${dir} at ${clock(now(), locale)}`);
               return true;
             }
-            signIn(s.id);
-            // Only nudge people who clock in at all, so places that do not track hours never see it.
-            const tracked = act.shifts.some((x) => x.staffId === s.id);
-            const onShift = act.shifts.some((x) => x.staffId === s.id && x.end == null);
-            if (tracked && !onShift) {
-              toast("You are not clocked in", {
-                label: "Clock in",
-                run: () => {
-                  if (!usePos.getState().shifts.some((x) => x.staffId === s.id && x.end == null)) usePos.getState().clock(s.id);
-                },
-              });
-            }
+            enter(s);
             return true;
           }}
         />
@@ -311,39 +336,7 @@ function Lock() {
             {waiting ? `Offline. ${plural(waiting, "change")} will be sent later.` : "Offline. The till still works."}
           </div>
         )}
-        {demo && (
-          <div className="note" style={{ width: "100%" }}>
-            <div className="small strong" style={{ color: "var(--fg)", marginBottom: 4 }}>
-              Demo PINs
-            </div>
-            {staff.map((s) => (
-              <div key={s.id} className="between small">
-                <span>
-                  {s.name} · {ROLE_LABEL[s.role]}
-                </span>
-                <span className="num">{s.pin}</span>
-              </div>
-            ))}
-            {(guestTable || guestCollection) && (
-              <div className="between small">
-                <span>Customer</span>
-                <span className="row">
-                  {guestTable && (
-                    <a className="link" href={`/g/${venue ?? "here"}/${guestTable.id}`} target="_blank" rel="noreferrer">
-                      Table {guestTable.name}
-                    </a>
-                  )}
-                  {guestCollection && (
-                    <a className="link" href={`/g/${venue ?? "here"}`} target="_blank" rel="noreferrer">
-                      Collection
-                    </a>
-                  )}
-                </span>
-              </div>
-            )}
-          </div>
-        )}
-        {demo && !venue && (
+        {demo && !venue && !DEMO && (
           <button className="link" onClick={openWelcome}>
             Set up my own restaurant
           </button>

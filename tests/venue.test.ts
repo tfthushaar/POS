@@ -151,17 +151,15 @@ describe("the list of actions", () => {
 });
 
 describe("the public demo", () => {
-  it("clears restaurants nobody has opened for a week, and only those", async () => {
+  it("clears yesterday's restaurants, and only those", async () => {
     const { db } = await import("@/lib/server/db");
     const left = await venue.createVenue("Left", fresh().data, 3, "Till");
-    const used = await venue.createVenue("Used", fresh().data, 3, "Till");
+    const today = await venue.createVenue("Today", fresh().data, 3, "Till");
     await venue.append(left.venue, left.device, [op("openDay", 0, "x", false)]);
-    const old = Date.now() - 8 * 86400_000;
-    await (await db()).execute({ sql: "UPDATE venues SET created_at = ? WHERE id IN (?, ?)", args: [old, left.venue, used.venue] });
-    await (await db()).execute({ sql: "UPDATE devices SET seen_at = ? WHERE id = ?", args: [old, left.device] });
+    await (await db()).execute({ sql: "UPDATE venues SET created_at = ? WHERE id = ?", args: [Date.now() - 25 * 3600_000, left.venue] });
     await venue.clearDemos();
     expect(await venue.standing(left.venue)).toBeNull();
     expect(await venue.opsSince(left.venue, 0)).toEqual([]);
-    expect(await venue.standing(used.venue)).not.toBeNull();
+    expect(await venue.standing(today.venue)).not.toBeNull();
   });
 });

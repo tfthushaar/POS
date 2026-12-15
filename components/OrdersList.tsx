@@ -293,7 +293,7 @@ function OrderDetail({ order, onClose }: { order: Order; onClose: () => void }) 
               <span className="num">{l.qty}</span> {l.voided ? <s>{l.name}</s> : l.name}
               {l.mods.length > 0 && <span className="mute small"> · {l.mods.map((x) => x.name).join(", ")}</span>}
               {l.voided && <span className="mute small"> · void: {l.voided.reason}</span>}
-              {l.comp && <span className="mute small"> · comp: {l.comp.reason}</span>}
+              {l.comp && <span className="mute small"> · free: {l.comp.reason}</span>}
             </span>
             <span className="num">{l.voided || l.comp ? "-" : m(lineGross(l))}</span>
           </div>

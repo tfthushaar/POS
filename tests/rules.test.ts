@@ -214,7 +214,7 @@ describe("orders from guests' phones", () => {
     const o = t.run("createOrder", { type: "dine-in", tableId: t.s.tables[0].id, guests: 3 }, t.manager)!;
     t.run("guestOrder", ask(t));
     expect(t.s.tickets).toHaveLength(0);
-    expect(t.run("acceptGuestOrder", "guest1", t.manager)).toEqual({ orderId: o, short: [] });
+    expect(t.run("acceptGuestOrder", "guest1", t.manager)).toEqual({ orderId: o, short: [], held: false });
     expect(t.run("acceptGuestOrder", "guest1", t.manager)).toBeNull();
     expect(t.order(o).lines[0].qty).toBe(2);
     expect(t.s.tickets).toHaveLength(1);
@@ -239,6 +239,79 @@ describe("orders from guests' phones", () => {
     expect(t.s.guestOrders[0]).toMatchObject({ status: "declined" });
     expect(t.s.guestOrders[0].reason).toContain("Sold out");
     expect(t.s.orders).toHaveLength(0);
+  });
+});
+
+describe("what a table is asking for", () => {
+  const calling = () => {
+    const t = till();
+    t.run("openDay", 0, t.manager, true);
+    const table = t.s.tables[0].id;
+    const o = t.run("createOrder", { type: "dine-in", tableId: table, guests: 2 }, t.manager)!;
+    t.run("guestCall", table, "bill");
+    t.run("guestCall", table, "help");
+    expect(t.s.guestCalls).toHaveLength(2);
+    return { t, o, table };
+  };
+  const audit = (by: string) => ({ reason: "Guest left", by, approvedBy: by, at: T0 });
+
+  it("goes when the bill does, however that happens", () => {
+    const a = calling();
+    a.t.run("freeTable", a.o);
+    expect(a.t.s.guestCalls).toHaveLength(0);
+
+    const b = calling();
+    b.t.run("addLines", b.o, [line(plainItem(b.t).id)]);
+    b.t.run("voidOrder", b.o, audit(b.t.manager));
+    expect(b.t.s.guestCalls).toHaveLength(0);
+
+    const c = calling();
+    c.t.run("patchOrder", c.o, { tableId: c.t.s.tables[1].id });
+    expect(c.t.s.guestCalls).toHaveLength(0);
+
+    const d = calling();
+    d.t.run("addLines", d.o, [line(plainItem(d.t).id)]);
+    d.t.run("addPayment", d.o, { method: "card", amount: computeTotals(d.t.order(d.o)).total, tip: 0, tendered: null, by: d.t.manager });
+    expect(d.t.s.guestCalls).toHaveLength(0);
+  });
+
+  it("stays while the table is still there, with a bill or without", () => {
+    const { t, o } = calling();
+    t.run("addLines", o, [line(plainItem(t).id)]);
+    expect(t.s.guestCalls).toHaveLength(2);
+    t.run("guestCall", t.s.tables[2].id, "help");
+    t.run("freeTable", "nowhere");
+    expect(t.s.guestCalls).toHaveLength(3);
+  });
+});
+
+describe("a menu that changes while a guest's order waits", () => {
+  const changed = (auto: boolean) => {
+    const t = till();
+    t.run("updateSettings", { guestAuto: auto });
+    t.run("openDay", 0, t.manager, true);
+    const item = plainItem(t);
+    const send = () => t.run("guestOrder", { id: "guest1", tableId: t.s.tables[0].id, name: "", phone: "", allergy: "", note: "", readyBy: null, lines: [line(item.id)] });
+    const choose = () => {
+      t.run("saveGroup", { id: "g1", name: "Cooking", min: 1, max: 1, options: [{ id: "o1", name: "Rare", price: 0 }] }, null);
+      t.run("saveItem", { ...item, modifierGroupIds: ["g1"] }, ["modifierGroupIds"]);
+    };
+    return { t, send, choose };
+  };
+
+  it("tells staff when something accepted still needs a choice before it can be cooked", () => {
+    const { t, send, choose } = changed(false);
+    send();
+    choose();
+    expect(t.run("acceptGuestOrder", "guest1", t.manager)).toMatchObject({ held: true });
+    expect(t.s.tickets).toHaveLength(0);
+  });
+
+  it("does not take such an order by itself", () => {
+    const { t, send, choose } = changed(true);
+    choose();
+    send();
+    expect(t.s.guestOrders[0].status).toBe("waiting");
   });
 });
 

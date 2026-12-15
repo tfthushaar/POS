@@ -225,7 +225,7 @@ function Bookings({ now }: { now: number }) {
   const covers = list.filter((b) => b.status === "booked" || b.status === "seated").reduce((s, b) => s + b.size, 0);
 
   function blank(kind: "booked" | "waiting"): Booking {
-    const at = kind === "waiting" ? timeNow() : Math.max(date + 19 * 3600_000, Math.ceil(timeNow() / 900_000) * 900_000);
+    const at = kind === "waiting" ? timeNow() : Math.max(new Date(date).setHours(19, 0, 0, 0), Math.ceil(timeNow() / 900_000) * 900_000);
     return { id: uid(), name: "", phone: "", size: 2, at, quoteMin: kind === "waiting" ? 15 : null, tableId: null, note: "", status: kind, orderId: null, createdAt: timeNow() };
   }
 

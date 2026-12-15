@@ -27,6 +27,7 @@ export type RegionCode = "GB" | "IN" | "US" | "DE" | "AE" | "SG" | "JP" | "AU" |
 
 export interface Settings {
   demo?: boolean; // the made-up restaurant, not a real one
+  demoEnds?: number; // when the public demo starts again
   businessName: string;
   address: string;
   taxId: string;

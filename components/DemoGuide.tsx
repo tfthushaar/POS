@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { create } from "zustand";
-import { openWelcome, useLink, venueInfo } from "@/lib/engine";
+import { useLink, venueInfo } from "@/lib/engine";
 import { useSession } from "@/lib/session";
 import { usePos } from "@/lib/store";
 import { openInbox } from "./Inbox";
@@ -27,7 +27,6 @@ interface Try {
 
 function DemoGuide() {
   const router = useRouter();
-  const demo = usePos((s) => !!s.settings.demo);
   const tables = usePos((s) => s.tables);
   const venue = useLink((s) => s.venue);
   const [canLink, setCanLink] = useState(false);
@@ -64,11 +63,11 @@ function DemoGuide() {
       ],
     },
     {
-      name: "Guests on their phones",
+      name: "The customer, on their own phone",
       tries: [
-        { what: "Order as a guest at a table", how: "Opens what a guest sees. Send an order and come back to the till.", go: guest(tables[4]?.id) },
-        { what: "Order as a guest for collection", how: "Name, number and a time to collect.", go: guest() },
-        { what: "Answer guests", how: "Check an order, then accept it into the kitchen.", go: () => { close(); if (usePos.getState().guestOrders.some((g) => g.status === "waiting") || usePos.getState().guestCalls.length) openInbox(); else toast("Nobody is waiting. Send an order as a guest first."); } },
+        { what: "Order as a customer at a table", how: "Opens what a customer sees. Send an order and come back to the till.", go: guest(tables[4]?.id) },
+        { what: "Order as a customer for collection", how: "Name, number and a time to collect.", go: guest() },
+        { what: "Answer guests", how: "Check an order, then accept it into the kitchen.", go: () => { close(); if (usePos.getState().guestOrders.some((g) => g.status === "waiting") || usePos.getState().guestCalls.length) openInbox(); else toast("Nobody is waiting. Send an order as a customer first."); } },
       ],
     },
     {
@@ -79,33 +78,17 @@ function DemoGuide() {
       name: "Running the place",
       tries: [
         { what: "Refund or reprint a bill", how: "Open any paid order.", go: to("/orders") },
-        { what: "Read the day, or an earlier one", how: "Sales, tips, VAT, staff hours and best sellers.", go: to("/reports") },
+        { what: "Read the day, or an earlier one", how: "Money taken first. VAT, dishes, tips and hours are a tap away.", go: to("/reports") },
         { what: "Close the day", how: "Count the drawer and print the Z report.", go: to("/reports") },
         { what: "Change the menu", how: "Edit a dish, mark it sold out, or paste in a whole menu.", go: to("/setup?tab=menu") },
         { what: "Print table codes", how: "In Setup, Guest ordering.", go: to("/setup?tab=guests") },
         ...(canLink ? [{ what: "Link a second device", how: "Scan a code with a tablet or phone and watch both move together.", go: to("/setup?tab=devices") }] : []),
-        ...(venue ? [] : [{ what: "See first-time setup", how: "Four questions and it is ready. You can come back to the demo after.", go: () => { close(); openWelcome(); } }]),
       ],
     },
   ];
 
   return (
     <Modal title="What to try" sub="A made-up restaurant in the middle of service. Nothing here is real, so press anything." onClose={close} wide>
-      {!demo && (
-        <div className="note between">
-          <span>You are in the restaurant you set up.</span>
-          <button
-            className="btn"
-            onClick={() => {
-              usePos.getState().resetDemo();
-              useSession.getState().signOut();
-              close();
-            }}
-          >
-            Back to the demo
-          </button>
-        </div>
-      )}
       {groups.map((g) => (
         <div key={g.name} className="col" style={{ gap: 6 }}>
           <h3 className="label" style={{ margin: 0 }}>{g.name}</h3>
