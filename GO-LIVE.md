@@ -16,7 +16,7 @@ Use a separate project for each restaurant business, not the one the demo runs o
 This is what links tills, tablets and phones, and what guest ordering runs on.
 
 1. In the project, open **Storage**, then **Create Database**, and choose **Turso**.
-2. Choose the region **Ireland (eu-west-1)**. The site itself runs in Dublin, so the two are side by side.
+2. Choose the region **Dublin, Ireland (dub1)** and the **Starter** plan, which is free. The site itself runs in Dublin, so the two are side by side.
 3. Connect it to the project for **Production**. Vercel fills in `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN`.
 
 The tables inside it are made the first time the site is used.
