@@ -75,6 +75,7 @@ export function makeLine(args: {
     mods: args.mods,
     note: args.note ?? "",
     rates: ratesFor(category, settings),
+    course: category?.course ?? 0,
     allergens: [...item.allergens],
     sentAt: null,
     round: 0,
@@ -106,38 +107,80 @@ export function orderLabel(o: Pick<Order, "type" | "tableId" | "customer" | "num
   return who ? `${TYPE_LABEL[o.type]} · ${who}` : TYPE_LABEL[o.type];
 }
 
-/** Kitchen tickets for the lines being sent now: one ticket per station. */
-export function ticketsFor(order: Order, lineIds: string[], label: string, now: number): Ticket[] {
+/** Guests sitting at a table. Their order stays open, even with nothing on it, until someone frees the table. */
+export function seated(o: Pick<Order, "type" | "tableId">): boolean {
+  return o.type === "dine-in" && o.tableId != null;
+}
+
+/** One rule for "can this be sold right now": switched off, or counted down to nothing. */
+export function soldOut(item: Pick<Item, "available" | "stock">): boolean {
+  return !item.available || item.stock === 0;
+}
+
+/**
+ * Which course the kitchen may start after this send.
+ * If nothing is waiting, the lowest course being sent goes now (so a dessert ordered later goes
+ * straight away). If something is already held, new courses queue behind it.
+ */
+export function courseToFire(order: Order, sending: OrderLine[], tickets: Ticket[], coursing: boolean): number {
+  if (!coursing) return Math.max(order.firedCourse, 3);
+  const holding = tickets.some((t) => t.orderId === order.id && t.status === "held");
+  const courses = sending.map((l) => l.course).filter((c) => c > 0);
+  if (holding || courses.length === 0) return order.firedCourse;
+  return Math.max(order.firedCourse, Math.min(...courses));
+}
+
+/**
+ * Kitchen tickets for the lines being sent now: one per station, and per course when coursing is on.
+ * Courses beyond `fired` are held: the kitchen sees them coming but does not start.
+ */
+export function ticketsFor(
+  order: Order,
+  lineIds: string[],
+  label: string,
+  now: number,
+  fired: number,
+  coursing: boolean,
+): Ticket[] {
   const lines = order.lines.filter((l) => lineIds.includes(l.id));
   const round = Math.max(0, ...order.lines.map((l) => l.round)) + 1;
-  const byStation = new Map<string, OrderLine[]>();
+  const groups = new Map<string, OrderLine[]>();
   for (const l of lines) {
-    const list = byStation.get(l.station) ?? [];
+    const course = coursing ? l.course : 0;
+    const key = `${l.station}|${course}`;
+    const list = groups.get(key) ?? [];
     list.push(l);
-    byStation.set(l.station, list);
+    groups.set(key, list);
   }
-  return [...byStation.entries()].map(([station, ls]) => ({
-    id: uid(),
-    orderId: order.id,
-    orderNumber: order.number,
-    label,
-    station,
-    round,
-    allergy: order.allergy,
-    note: order.note,
-    items: ls.map((l) => ({
-      lineId: l.id,
-      name: l.name,
-      qty: l.qty,
-      mods: l.mods.map((m) => m.name),
-      note: l.note,
-      done: false,
-      voided: false,
-    })),
-    createdAt: now,
-    status: "new" as const,
-    readyAt: null,
-  }));
+  return [...groups.entries()]
+    .sort(([a], [b]) => Number(a.split("|")[1]) - Number(b.split("|")[1]))
+    .map(([key, ls]) => {
+      const course = Number(key.split("|")[1]);
+      return {
+        id: uid(),
+        orderId: order.id,
+        orderNumber: order.number,
+        label,
+        station: ls[0].station,
+        round,
+        course,
+        allergy: order.allergy,
+        note: order.note,
+        readyBy: order.readyBy,
+        items: ls.map((l) => ({
+          lineId: l.id,
+          name: l.name,
+          qty: l.qty,
+          mods: l.mods.map((m) => m.name),
+          note: l.note,
+          done: false,
+          voided: false,
+        })),
+        createdAt: now,
+        status: course > fired ? ("held" as const) : ("new" as const),
+        readyAt: null,
+      };
+    });
 }
 
 /** Words a guest might use for an allergen, so a free-text allergy note can be matched to items. */
@@ -172,6 +215,18 @@ export function allergensIn(note: string): string[] {
     if (words.some((w) => hay.includes(w))) found.push(allergen);
   }
   return found;
+}
+
+/** Phone numbers compared by their last 9 digits, so "07700 900123" matches "+44 7700 900123". */
+export function samePhone(a: string, b: string): boolean {
+  const x = a.replace(/\D/g, "").slice(-9);
+  const y = b.replace(/\D/g, "").slice(-9);
+  return x.length >= 6 && x === y;
+}
+
+/** "1 guest", "2 guests". `many` covers words that do not just take an s. */
+export function plural(n: number, one: string, many = one + "s"): string {
+  return `${n} ${n === 1 ? one : many}`;
 }
 
 export function elapsedMin(from: number, now: number): number {

@@ -1,14 +1,15 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useDevice } from "@/lib/device";
 import { clock } from "@/lib/orders";
 import { useNow } from "@/lib/session";
 import { usePos } from "@/lib/store";
-import type { Ticket } from "@/lib/types";
+import { COURSES, type Ticket } from "@/lib/types";
 import { KitchenSlip, printNode } from "./Print";
 import { Seg } from "./ui";
 
-type View = "new" | "ready";
+type View = "new" | "ready" | "totals";
 
 function mmss(ms: number) {
   const s = Math.max(0, Math.floor(ms / 1000));
@@ -16,24 +17,62 @@ function mmss(ms: number) {
   return `${m}:${String(s % 60).padStart(2, "0")}`;
 }
 
+/** A short two-note chime, made in the browser so there is no sound file to load. */
+function chime() {
+  try {
+    const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    const ctx = new Ctx();
+    [880, 1320].forEach((f, i) => {
+      const o = ctx.createOscillator();
+      const g = ctx.createGain();
+      o.frequency.value = f;
+      o.type = "sine";
+      const t = ctx.currentTime + i * 0.16;
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(0.25, t + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.3);
+      o.connect(g).connect(ctx.destination);
+      o.start(t);
+      o.stop(t + 0.32);
+    });
+    setTimeout(() => void ctx.close(), 800);
+  } catch {
+    // No audio on this device; the screen still updates.
+  }
+}
+
 export default function Kitchen() {
   const tickets = usePos((s) => s.tickets);
   const stations = usePos((s) => s.settings.stations);
   const target = usePos((s) => s.settings.prepTargetMin);
   const locale = usePos((s) => s.settings.locale);
+  const sound = useDevice((s) => s.kitchenSound);
+  const setSound = useDevice((s) => s.setKitchenSound);
   const act = usePos.getState();
   const now = useNow(1000);
   const [station, setStation] = useState("all");
   const [view, setView] = useState<View>("new");
 
-  const mine = useMemo(
-    () => tickets.filter((t) => (station === "all" || t.station === station) && t.items.some((i) => !i.voided || t.status === "new")),
-    [tickets, station],
-  );
+  const mine = useMemo(() => tickets.filter((t) => station === "all" || t.station === station), [tickets, station]);
+  // A ticket where everything was voided stays until the kitchen clears it, so they see the void.
   const fresh = mine.filter((t) => t.status === "new").sort((a, b) => a.createdAt - b.createdAt);
+  const held = mine.filter((t) => t.status === "held").sort((a, b) => a.createdAt - b.createdAt);
   const ready = mine.filter((t) => t.status === "ready").sort((a, b) => (b.readyAt ?? 0) - (a.readyAt ?? 0));
-  const list = view === "new" ? fresh : ready;
   const late = fresh.filter((t) => now - t.createdAt > target * 60_000).length;
+
+  // Chime when a new ticket arrives.
+  const seen = useRef<Set<string> | null>(null);
+  useEffect(() => {
+    const ids = new Set(fresh.map((t) => t.id));
+    if (seen.current && sound && [...ids].some((id) => !seen.current!.has(id))) chime();
+    seen.current = ids;
+  }, [fresh, sound]);
+
+  const totals = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const t of fresh) for (const i of t.items) if (!i.done && !i.voided) m.set(i.name, (m.get(i.name) ?? 0) + i.qty);
+    return [...m.entries()].sort((a, b) => b[1] - a[1]);
+  }, [fresh]);
 
   return (
     <div className="page">
@@ -45,40 +84,70 @@ export default function Kitchen() {
             options={[
               { value: "new", label: `To make ${fresh.length}` },
               { value: "ready", label: `Ready ${ready.length}` },
+              { value: "totals", label: "Totals" },
             ]}
           />
-          <Seg<string>
-            value={station}
-            onChange={setStation}
-            options={[{ value: "all", label: "All" }, ...stations.map((s) => ({ value: s, label: s }))]}
-          />
+          {stations.length > 1 && (
+            <Seg<string> value={station} onChange={setStation} options={[{ value: "all", label: "All" }, ...stations.map((s) => ({ value: s, label: s }))]} />
+          )}
         </div>
         <div className="row mute">
           {late > 0 && <span className="tag inv">{late} late</span>}
-          <span>Target {target} min</span>
+          <button className="btn ghost sm" onClick={() => { setSound(!sound); if (!sound) chime(); }}>
+            Sound {sound ? "on" : "off"}
+          </button>
           <span className="num" style={{ color: "var(--fg)", fontSize: 16 }}>
             {clock(now, locale)}
           </span>
         </div>
       </div>
 
-      {list.length === 0 ? (
-        <div className="empty">{view === "new" ? "Nothing to make. New orders appear here the moment they are sent." : "Nothing waiting to go out."}</div>
+      {view === "totals" ? (
+        totals.length === 0 ? (
+          <div className="empty">Nothing to make.</div>
+        ) : (
+          <div className="kv" style={{ maxWidth: 520 }}>
+            {totals.map(([name, qty]) => (
+              <div key={name} style={{ fontSize: 17 }}>
+                <span>{name}</span>
+                <span className="num strong">{qty}</span>
+              </div>
+            ))}
+          </div>
+        )
       ) : (
-        <div className="kds">
-          {list.map((t) => (
-            <TicketCard
-              key={t.id}
-              t={t}
-              now={now}
-              late={t.status === "new" && now - t.createdAt > target * 60_000}
-              onItem={(lineId) => act.toggleTicketItem(t.id, lineId)}
-              onBump={() => act.setTicketStatus(t.id, t.status === "new" ? "ready" : "served")}
-              onRecall={() => act.setTicketStatus(t.id, "new")}
-              onPrint={() => printNode(<KitchenSlip ticket={t} />)}
-            />
-          ))}
-        </div>
+        <>
+          {(view === "new" ? fresh : ready).length === 0 && (
+            <div className="empty">{view === "new" ? "Nothing to make. New orders appear here the moment they are sent." : "Nothing waiting to go out."}</div>
+          )}
+          <div className="kds">
+            {(view === "new" ? fresh : ready).map((t) => (
+              <TicketCard
+                key={t.id}
+                t={t}
+                now={now}
+                locale={locale}
+                late={t.status === "new" && now - t.createdAt > target * 60_000}
+                onItem={(lineId) => act.toggleTicketItem(t.id, lineId)}
+                onBump={() => act.setTicketStatus(t.id, t.status === "new" && t.items.some((i) => !i.voided) ? "ready" : "served")}
+                onRecall={() => act.setTicketStatus(t.id, "new")}
+                onPrint={() => printNode(<KitchenSlip ticket={t} />)}
+              />
+            ))}
+          </div>
+          {view === "new" && held.length > 0 && (
+            <>
+              <h2 className="h2" style={{ margin: "28px 0 12px" }}>
+                Coming up <span className="mute small" style={{ fontWeight: 400 }}>· waiting for the server to start them</span>
+              </h2>
+              <div className="kds">
+                {held.map((t) => (
+                  <TicketCard key={t.id} t={t} now={now} locale={locale} late={false} onItem={() => {}} onBump={() => {}} onRecall={() => {}} onPrint={() => printNode(<KitchenSlip ticket={t} />)} />
+                ))}
+              </div>
+            </>
+          )}
+        </>
       )}
     </div>
   );
@@ -87,6 +156,7 @@ export default function Kitchen() {
 function TicketCard(props: {
   t: Ticket;
   now: number;
+  locale: string;
   late: boolean;
   onItem: (lineId: string) => void;
   onBump: () => void;
@@ -95,18 +165,20 @@ function TicketCard(props: {
 }) {
   const { t, now } = props;
   const age = t.status === "new" ? now - t.createdAt : (t.readyAt ?? now) - t.createdAt;
+  const allVoid = t.items.every((i) => i.voided);
   return (
-    <article className={`kt${props.late ? " late" : ""}`}>
+    <article className={`kt${props.late ? " late" : ""}${t.status === "held" ? " held" : ""}`}>
       <header className="kt-head">
         <div>
           <div className="strong" style={{ fontSize: 16 }}>{t.label}</div>
           <div className="mute small">
             #{t.orderNumber} · {t.station}
-            {t.round > 1 ? ` · round ${t.round}` : ""}
+            {t.course > 0 ? ` · ${COURSES[t.course]}` : ""}
           </div>
+          {t.readyBy && <div className="kt-due">For {clock(t.readyBy, props.locale)}</div>}
         </div>
         <div className="num strong" style={{ fontSize: 18 }}>
-          {t.status === "new" ? mmss(age) : `in ${mmss(age)}`}
+          {t.status === "held" ? "Waiting" : t.status === "new" ? mmss(age) : `in ${mmss(age)}`}
         </div>
       </header>
       {t.allergy && <div className="kt-allergy">ALLERGY: {t.allergy}</div>}
@@ -130,25 +202,27 @@ function TicketCard(props: {
         ))}
         {t.note && <div className="small" style={{ padding: "8px 12px", borderBottom: "1px solid var(--line)" }}>{t.note}</div>}
       </div>
-      <footer className="kt-foot">
-        {t.status === "new" ? (
-          <button className="btn primary grow" onClick={props.onBump}>
-            Ready
-          </button>
-        ) : (
-          <>
-            <button className="btn" onClick={props.onRecall}>
-              Recall
-            </button>
+      {t.status !== "held" && (
+        <footer className="kt-foot">
+          {t.status === "new" ? (
             <button className="btn primary grow" onClick={props.onBump}>
-              Served
+              {allVoid ? "Clear" : "Ready"}
             </button>
-          </>
-        )}
-        <button className="btn ghost" onClick={props.onPrint}>
-          Print
-        </button>
-      </footer>
+          ) : (
+            <>
+              <button className="btn" onClick={props.onRecall}>
+                Back
+              </button>
+              <button className="btn primary grow" onClick={props.onBump}>
+                Served
+              </button>
+            </>
+          )}
+          <button className="btn ghost" onClick={props.onPrint}>
+            Print
+          </button>
+        </footer>
+      )}
     </article>
   );
 }

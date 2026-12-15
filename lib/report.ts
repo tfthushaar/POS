@@ -1,5 +1,26 @@
 import { computeTotals, lineUnit } from "./totals";
-import type { Category, Day, Order, PayMethod, Staff } from "./types";
+import type { Category, Day, Order, PayMethod, Shift, Staff } from "./types";
+
+export interface HoursRow {
+  name: string;
+  start: number;
+  end: number | null;
+  hours: number;
+  cost: number;
+}
+
+/** Shifts that belong to a trading day: started during it, or in the 12 hours before it opened. */
+export function dayShifts(day: Day, shifts: Shift[], staff: Staff[], now: number): HoursRow[] {
+  const until = day.closedAt ?? now;
+  return shifts
+    .filter((s) => s.start >= day.openedAt - 12 * 3600_000 && s.start <= until)
+    .sort((a, b) => a.start - b.start)
+    .map((s) => {
+      const person = staff.find((p) => p.id === s.staffId);
+      const hours = Math.max(0, ((s.end ?? now) - s.start) / 3600_000);
+      return { name: person?.name ?? "Former staff", start: s.start, end: s.end, hours, cost: Math.round(hours * (person?.rate ?? 0)) };
+    });
+}
 
 export interface Exception {
   kind: "Void" | "Comp" | "Discount" | "Refund" | "Void order";

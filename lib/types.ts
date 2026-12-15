@@ -51,12 +51,17 @@ export interface Settings {
   stations: string[];
   discountApprovalOver: number; // percent; larger discounts need a manager
   prepTargetMin: number; // a kitchen ticket older than this is late
+  coursing: boolean; // hold later courses until the server fires them
 }
+
+/** 0 goes straight away (drinks, sides on their own); 1 to 3 are courses in order. */
+export const COURSES = ["Straight away", "Starters", "Mains", "Desserts"] as const;
 
 export interface Category {
   id: string;
   name: string;
   station: string;
+  course: number;
   taxRate: number | null; // overrides the eat-in rate
   takeawayTaxRate: number | null; // overrides the takeaway rate
 }
@@ -81,6 +86,7 @@ export interface Item {
   price: number;
   categoryId: string;
   available: boolean;
+  stock: number | null; // portions left; null when not counted
   allergens: Allergen[];
   modifierGroupIds: string[];
 }
@@ -96,6 +102,37 @@ export interface Staff {
   name: string;
   pin: string;
   role: Role;
+  rate: number; // hourly pay in minor units; 0 when not set
+}
+
+export interface Shift {
+  id: string;
+  staffId: string;
+  start: number;
+  end: number | null;
+}
+
+export interface Guest {
+  id: string;
+  name: string;
+  phone: string;
+  allergy: string;
+  note: string;
+  createdAt: number;
+}
+
+export interface Booking {
+  id: string;
+  name: string;
+  phone: string;
+  size: number;
+  at: number; // booked time, or when they joined the waitlist
+  quoteMin: number | null; // waitlist: minutes quoted
+  tableId: string | null;
+  note: string;
+  status: "booked" | "waiting" | "seated" | "cancelled" | "no-show";
+  orderId: string | null;
+  createdAt: number;
 }
 
 export interface Audit {
@@ -122,6 +159,7 @@ export interface OrderLine {
   mods: LineMod[];
   note: string;
   rates: [number, number]; // tax percent [eat-in, takeaway], fixed when the line is added
+  course: number;
   allergens: Allergen[];
   sentAt: number | null;
   round: number;
@@ -185,8 +223,12 @@ export interface Order {
   tableId: string | null;
   guests: number;
   customer: Customer;
+  guestId: string | null;
+  bookingId: string | null;
+  readyBy: number | null; // takeaway or delivery promised time
   allergy: string;
   note: string;
+  firedCourse: number; // highest course the kitchen may start
   lines: OrderLine[];
   discount: Discount | null;
   service: boolean;
@@ -218,11 +260,13 @@ export interface Ticket {
   label: string;
   station: string;
   round: number;
+  course: number;
   allergy: string;
   note: string;
+  readyBy: number | null;
   items: TicketItem[];
-  createdAt: number;
-  status: "new" | "ready" | "served";
+  createdAt: number; // when the kitchen could start: sent, or fired
+  status: "held" | "new" | "ready" | "served";
   readyAt: number | null;
 }
 
@@ -260,4 +304,7 @@ export interface PosData {
   tickets: Ticket[];
   days: Day[];
   currentDayId: string | null;
+  shifts: Shift[];
+  guests: Guest[];
+  bookings: Booking[];
 }

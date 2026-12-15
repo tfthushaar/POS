@@ -3,11 +3,11 @@
 import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 import { money, toMajorInput, toMinor } from "@/lib/money";
-import { clock, orderLabel } from "@/lib/orders";
+import { clock, orderLabel, samePhone, uid } from "@/lib/orders";
 import { useMe, useSession } from "@/lib/session";
 import { usePos } from "@/lib/store";
 import { computeTotals, lineGross } from "@/lib/totals";
-import type { Order, PayMethod } from "@/lib/types";
+import type { Guest, Order, PayMethod } from "@/lib/types";
 import { approve } from "./Approval";
 import { printNode, Receipt } from "./Print";
 import { Modal, Seg, toast } from "./ui";
@@ -16,6 +16,156 @@ type Filter = "open" | "paid" | "void" | "all";
 const METHOD: Record<PayMethod, string> = { card: "Card", cash: "Cash", upi: "UPI", other: "Other" };
 
 export default function OrdersList() {
+  const [tab, setTab] = useState<"orders" | "guests">("orders");
+  return tab === "orders" ? <OrdersView tabs={<Tabs tab={tab} setTab={setTab} />} /> : <GuestsView tabs={<Tabs tab={tab} setTab={setTab} />} />;
+}
+
+function Tabs({ tab, setTab }: { tab: "orders" | "guests"; setTab: (t: "orders" | "guests") => void }) {
+  return <Seg value={tab} onChange={setTab} options={[{ value: "orders", label: "Orders" }, { value: "guests", label: "Guests" }]} />;
+}
+
+function GuestsView({ tabs }: { tabs: React.ReactNode }) {
+  const guests = usePos((s) => s.guests);
+  const orders = usePos((s) => s.orders);
+  const locale = usePos((s) => s.settings.locale);
+  const currency = usePos((s) => s.settings.currency);
+  const [q, setQ] = useState("");
+  const [edit, setEdit] = useState<Guest | null>(null);
+
+  const rows = useMemo(() => {
+    const term = q.trim().toLowerCase();
+    const digits = term.replace(/\D/g, "");
+    return guests
+      .filter((g) => !term || g.name.toLowerCase().includes(term) || (digits.length >= 3 && g.phone.replace(/\D/g, "").includes(digits)))
+      .map((g) => {
+        const mine = orders.filter((o) => o.guestId === g.id && o.status === "paid");
+        const spent = mine.reduce((s, o) => s + computeTotals(o).total, 0);
+        const last = mine.reduce((m, o) => Math.max(m, o.closedAt ?? o.createdAt), 0);
+        return { g, visits: mine.length, spent, last };
+      })
+      .sort((a, b) => b.last - a.last || a.g.name.localeCompare(b.g.name));
+  }, [guests, orders, q]);
+
+  return (
+    <div className="page">
+      <div className="page-head">
+        {tabs}
+        <div className="row wrap">
+          <input className="input" placeholder="Name or phone" value={q} onChange={(e) => setQ(e.target.value)} style={{ width: 220 }} />
+          <button className="btn primary" onClick={() => setEdit({ id: uid(), name: "", phone: "", allergy: "", note: "", createdAt: Date.now() })}>
+            Add guest
+          </button>
+        </div>
+      </div>
+      <div className="mute small" style={{ marginBottom: 12 }}>
+        Guests are added when you take a phone number on an order or a booking.
+      </div>
+      {rows.length === 0 ? (
+        <div className="empty">No guests yet.</div>
+      ) : (
+        <div className="scroll-x">
+          <table className="data">
+            <thead>
+              <tr>
+                <th>Name</th>
+                <th>Phone</th>
+                <th className="right">Visits</th>
+                <th className="right">Spent</th>
+                <th>Last visit</th>
+                <th>Allergy</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map(({ g, visits, spent, last }) => (
+                <tr key={g.id} className="click" onClick={() => setEdit(g)}>
+                  <td>{g.name || <span className="faint">No name</span>}</td>
+                  <td className="num mute">{g.phone}</td>
+                  <td className="right num">{visits}</td>
+                  <td className="right num">{money(spent, { currency, locale })}</td>
+                  <td className="mute">{last ? new Date(last).toLocaleDateString(locale) : "-"}</td>
+                  <td>{g.allergy}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {edit && <GuestModal guest={edit} onClose={() => setEdit(null)} />}
+    </div>
+  );
+}
+
+function GuestModal({ guest, onClose }: { guest: Guest; onClose: () => void }) {
+  const exists = usePos((s) => s.guests.some((g) => g.id === guest.id));
+  const orders = usePos((s) => s.orders);
+  const tables = usePos((s) => s.tables);
+  const me = useMe()!;
+  const [g, setG] = useState(guest);
+  const history = orders.filter((o) => o.guestId === guest.id && o.lines.length).sort((a, b) => b.createdAt - a.createdAt).slice(0, 8);
+  return (
+    <Modal title={exists ? g.name || "Guest" : "New guest"} onClose={onClose}>
+      <div className="form" style={{ gridTemplateColumns: "1fr 1fr" }}>
+        <label className="field">
+          <span className="label">Name</span>
+          <input className="input" value={g.name} onChange={(e) => setG({ ...g, name: e.target.value })} />
+        </label>
+        <label className="field">
+          <span className="label">Phone</span>
+          <input className="input" inputMode="tel" value={g.phone} onChange={(e) => setG({ ...g, phone: e.target.value })} />
+        </label>
+        <label className="field full">
+          <span className="label">Allergies</span>
+          <input className="input" value={g.allergy} onChange={(e) => setG({ ...g, allergy: e.target.value })} placeholder="Filled in on their next order" />
+        </label>
+        <label className="field full">
+          <span className="label">Note</span>
+          <input className="input" value={g.note} onChange={(e) => setG({ ...g, note: e.target.value })} placeholder="Likes the window table" />
+        </label>
+      </div>
+      {history.length > 0 && (
+        <div className="kv">
+          {history.map((o) => (
+            <div key={o.id} className="sub">
+              <span>
+                {new Date(o.createdAt).toLocaleDateString(o.pricing.locale)} · {orderLabel(o, tables)} · {o.lines.filter((l) => !l.voided).map((l) => l.name).slice(0, 3).join(", ")}
+              </span>
+              <span className="num">{money(computeTotals(o).total, { currency: o.pricing.currency, locale: o.pricing.locale })}</span>
+            </div>
+          ))}
+        </div>
+      )}
+      <div className="row">
+        {exists && (
+          <button
+            className="btn"
+            onClick={async () => {
+              const ok = await approve({ title: `Delete ${g.name || "this guest"}?`, detail: "Their past orders stay; only the guest record goes.", reasons: [], needManager: false, confirm: true, okLabel: "Delete", me });
+              if (!ok) return;
+              usePos.getState().deleteGuest(g.id);
+              onClose();
+            }}
+          >
+            Delete
+          </button>
+        )}
+        <button
+          className="btn primary lg grow"
+          disabled={!g.name.trim() && !g.phone.trim()}
+          onClick={() => {
+            const clash = usePos.getState().guests.find((x) => x.id !== g.id && g.phone.trim() && samePhone(x.phone, g.phone));
+            if (clash) return toast(`${clash.name || "Another guest"} already has this number`);
+            usePos.getState().saveGuest({ ...g, name: g.name.trim(), phone: g.phone.trim(), allergy: g.allergy.trim(), note: g.note.trim() });
+            onClose();
+          }}
+        >
+          Save
+        </button>
+      </div>
+    </Modal>
+  );
+}
+
+function OrdersView({ tabs }: { tabs: React.ReactNode }) {
   const orders = usePos((s) => s.orders);
   const tables = usePos((s) => s.tables);
   const staff = usePos((s) => s.staff);
@@ -44,7 +194,7 @@ export default function OrdersList() {
   return (
     <div className="page">
       <div className="page-head">
-        <h1 className="h1">Orders</h1>
+        {tabs}
         <div className="row wrap">
           <input className="input" placeholder="Number, name, table, phone" value={q} onChange={(e) => setQ(e.target.value)} style={{ width: 240 }} />
           <Seg<Filter>
@@ -64,6 +214,7 @@ export default function OrdersList() {
       {list.length === 0 ? (
         <div className="empty">No orders here.</div>
       ) : (
+        <div className="scroll-x">
         <table className="data">
           <thead>
             <tr>
@@ -96,6 +247,7 @@ export default function OrdersList() {
             })}
           </tbody>
         </table>
+        </div>
       )}
 
       {selected && <OrderDetail order={selected} onClose={() => setOpenId(null)} />}

@@ -105,31 +105,56 @@ export function Field(props: { label: ReactNode; children: ReactNode; className?
 
 /* toast */
 
+interface ToastAction {
+  label: string;
+  run: () => void;
+}
+
 interface ToastState {
   text: string | null;
-  show(text: string): void;
+  action: ToastAction | null;
+  show(text: string, action?: ToastAction): void;
+  hide(): void;
 }
 
 let toastTimer: ReturnType<typeof setTimeout> | undefined;
 
 export const useToast = create<ToastState>((set) => ({
   text: null,
-  show(text) {
-    set({ text });
+  action: null,
+  show(text, action) {
+    set({ text, action: action ?? null });
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => set({ text: null }), 2600);
+    toastTimer = setTimeout(() => set({ text: null, action: null }), action ? 5000 : 2600);
+  },
+  hide() {
+    clearTimeout(toastTimer);
+    set({ text: null, action: null });
   },
 }));
 
-export const toast = (text: string) => useToast.getState().show(text);
+/** A short message at the bottom of the screen, with an optional button such as Undo. */
+export const toast = (text: string, action?: ToastAction) => useToast.getState().show(text, action);
 
 export function ToastHost() {
-  const text = useToast((s) => s.text);
-  return text ? (
+  const { text, action, hide } = useToast();
+  if (!text) return null;
+  return (
     <div className="toast" role="status">
-      {text}
+      <span>{text}</span>
+      {action && (
+        <button
+          className="toast-act"
+          onClick={() => {
+            action.run();
+            hide();
+          }}
+        >
+          {action.label}
+        </button>
+      )}
     </div>
-  ) : null;
+  );
 }
 
 /* money */

@@ -1,10 +1,12 @@
 import { REGIONS } from "./regions";
-import { makeLine, modsFor, orderLabel, pricingFrom, ticketsFor, uid } from "./orders";
+import { courseToFire, makeLine, modsFor, orderLabel, pricingFrom, ticketsFor, uid } from "./orders";
 import { computeTotals } from "./totals";
 import type {
   Allergen,
+  Booking,
   Category,
   Day,
+  Guest,
   Item,
   ModifierGroup,
   Order,
@@ -12,6 +14,7 @@ import type {
   PayMethod,
   PosData,
   Settings,
+  Shift,
   Staff,
   Table,
   Ticket,
@@ -31,10 +34,11 @@ export function defaultSettings(): Settings {
     stations: ["Kitchen", "Bar"],
     discountApprovalOver: 10,
     prepTargetMin: 15,
+    coursing: true,
   };
 }
 
-type Row = [name: string, pence: number, allergens: Allergen[], groups?: string[]];
+type Row = [name: string, pence: number, allergens: Allergen[], groups?: string[], stock?: number];
 
 const GROUPS: ModifierGroup[] = [
   {
@@ -93,10 +97,11 @@ const GROUPS: ModifierGroup[] = [
   },
 ];
 
-const MENU: { name: string; station: string; rows: Row[] }[] = [
+const MENU: { name: string; station: string; course: number; rows: Row[] }[] = [
   {
     name: "Starters",
     station: "Kitchen",
+    course: 1,
     rows: [
       ["Soup of the day", 650, ["celery", "milk", "gluten"]],
       ["Burrata and tomato", 900, ["milk"]],
@@ -107,18 +112,20 @@ const MENU: { name: string; station: string; rows: Row[] }[] = [
   {
     name: "Mains",
     station: "Kitchen",
+    course: 2,
     rows: [
       ["Fish and chips", 1650, ["fish", "gluten"]],
       ["Beef burger", 1500, ["gluten", "milk", "eggs", "sesame", "mustard"], ["g-cook", "g-extras"]],
       ["Chicken tikka masala", 1550, ["milk", "nuts"], ["g-spice"]],
       ["Mushroom risotto", 1400, ["milk", "celery"]],
       ["Sirloin steak", 2600, ["milk", "eggs"], ["g-cook", "g-sauce"]],
-      ["Pie of the day", 1600, ["gluten", "eggs", "milk", "celery"]],
+      ["Pie of the day", 1600, ["gluten", "eggs", "milk", "celery"], [], 6],
     ],
   },
   {
     name: "Sides",
     station: "Kitchen",
+    course: 2,
     rows: [
       ["Chips", 400, []],
       ["Sweet potato fries", 450, []],
@@ -129,8 +136,9 @@ const MENU: { name: string; station: string; rows: Row[] }[] = [
   {
     name: "Desserts",
     station: "Kitchen",
+    course: 3,
     rows: [
-      ["Sticky toffee pudding", 750, ["gluten", "milk", "eggs"]],
+      ["Sticky toffee pudding", 750, ["gluten", "milk", "eggs"], [], 5],
       ["Chocolate brownie", 650, ["gluten", "milk", "eggs", "nuts"]],
       ["Ice cream", 550, ["milk"]],
     ],
@@ -138,6 +146,7 @@ const MENU: { name: string; station: string; rows: Row[] }[] = [
   {
     name: "Hot drinks",
     station: "Bar",
+    course: 0,
     rows: [
       ["Flat white", 340, ["milk"], ["g-milk"]],
       ["Cappuccino", 340, ["milk"], ["g-milk"]],
@@ -148,6 +157,7 @@ const MENU: { name: string; station: string; rows: Row[] }[] = [
   {
     name: "Soft drinks",
     station: "Bar",
+    course: 0,
     rows: [
       ["Sparkling water", 250, []],
       ["Lemonade", 320, []],
@@ -158,6 +168,7 @@ const MENU: { name: string; station: string; rows: Row[] }[] = [
   {
     name: "Beer and wine",
     station: "Bar",
+    course: 0,
     rows: [
       ["Lager, pint", 580, ["gluten"]],
       ["Pale ale, pint", 620, ["gluten"]],
@@ -172,15 +183,16 @@ export function seedMenu(): { categories: Category[]; items: Item[]; modifierGro
   const categories: Category[] = [];
   const items: Item[] = [];
   for (const c of MENU) {
-    const cat: Category = { id: uid(), name: c.name, station: c.station, taxRate: null, takeawayTaxRate: null };
+    const cat: Category = { id: uid(), name: c.name, station: c.station, course: c.course, taxRate: null, takeawayTaxRate: null };
     categories.push(cat);
-    for (const [name, price, allergens, groups] of c.rows) {
+    for (const [name, price, allergens, groups, stock] of c.rows) {
       items.push({
         id: uid(),
         name,
         price,
         categoryId: cat.id,
         available: true,
+        stock: stock ?? null,
         allergens,
         modifierGroupIds: groups ?? [],
       });
@@ -196,9 +208,9 @@ function seedTables(): Table[] {
 
 function seedStaff(): Staff[] {
   return [
-    { id: uid(), name: "Alex", pin: "1234", role: "manager" },
-    { id: uid(), name: "Sam", pin: "1111", role: "server" },
-    { id: uid(), name: "Kitchen", pin: "0000", role: "kitchen" },
+    { id: uid(), name: "Alex", pin: "1234", role: "manager", rate: 1600 },
+    { id: uid(), name: "Sam", pin: "1111", role: "server", rate: 1271 },
+    { id: uid(), name: "Kitchen", pin: "0000", role: "kitchen", rate: 1400 },
   ];
 }
 
@@ -214,12 +226,18 @@ function rng(seed: number) {
   };
 }
 
+/** Rounds a time up to the next quarter hour, the way bookings are taken. */
+function quarter(ts: number): number {
+  const q = 15 * 60_000;
+  return Math.ceil(ts / q) * q;
+}
+
 export function createSeed(now = Date.now()): PosData {
   const settings = defaultSettings();
   const { categories, items, modifierGroups } = seedMenu();
   const tables = seedTables();
   const staff = seedStaff();
-  const [manager, server] = staff;
+  const [manager, server, cook] = staff;
   const rand = rng(20261215);
   const pick = <T,>(list: T[]) => list[Math.floor(rand() * list.length)];
 
@@ -230,7 +248,7 @@ export function createSeed(now = Date.now()): PosData {
     openedBy: manager.id,
     float: 15000,
     cashMoves: [
-      { id: uid(), kind: "out", amount: 1200, reason: "Milk from the corner shop", by: manager.id, approvedBy: null, at: now - 3 * 3600_000 },
+      { id: uid(), kind: "out", amount: 1200, reason: "Milk from the corner shop", by: manager.id, approvedBy: manager.id, at: now - 3 * 3600_000 },
     ],
     orderSeq: 0,
     closedAt: null,
@@ -238,12 +256,27 @@ export function createSeed(now = Date.now()): PosData {
     counted: null,
   };
 
+  const shifts: Shift[] = [
+    { id: uid(), staffId: manager.id, start: day.openedAt - 20 * 60_000, end: null },
+    { id: uid(), staffId: server.id, start: day.openedAt - 5 * 60_000, end: null },
+    { id: uid(), staffId: cook.id, start: day.openedAt - 45 * 60_000, end: null },
+  ];
+
+  const guests: Guest[] = [
+    { id: uid(), name: "Jordan", phone: "07700 900123", allergy: "", note: "Likes extra vinegar", createdAt: now - 40 * 86400_000 },
+    { id: uid(), name: "Priya Patel", phone: "07700 900456", allergy: "Sesame", note: "", createdAt: now - 20 * 86400_000 },
+    { id: uid(), name: "Tom Okafor", phone: "07700 900789", allergy: "", note: "Birthday in March", createdAt: now - 9 * 86400_000 },
+  ];
+
   const catOf = (item: Item) => categories.find((c) => c.id === item.categoryId);
   const byName = (name: string) => items.find((i) => i.name === name)!;
-  const food = items.filter((i) => ["Starters", "Mains", "Sides", "Desserts"].includes(catOf(i)!.name));
-  const drinks = items.filter((i) => !food.includes(i));
+  const food = items.filter((i) => ["Starters", "Mains", "Sides", "Desserts"].includes(catOf(i)!.name) && i.stock == null);
+  const drinks = items.filter((i) => !["Starters", "Mains", "Sides", "Desserts"].includes(catOf(i)!.name));
 
-  function newOrder(type: OrderType, at: number, tableId: string | null, guests: number): Order {
+  const orders: Order[] = [];
+  const tickets: Ticket[] = [];
+
+  function newOrder(type: OrderType, at: number, tableId: string | null, guestsN: number): Order {
     day.orderSeq += 1;
     return {
       id: uid(),
@@ -251,10 +284,14 @@ export function createSeed(now = Date.now()): PosData {
       dayId: day.id,
       type,
       tableId,
-      guests,
+      guests: guestsN,
       customer: { name: "", phone: "", address: "" },
+      guestId: null,
+      bookingId: null,
+      readyBy: null,
       allergy: "",
       note: "",
+      firedCourse: 0,
       lines: [],
       discount: null,
       service: type === "dine-in" && settings.serviceDefaultOn && settings.serviceRate > 0,
@@ -277,15 +314,36 @@ export function createSeed(now = Date.now()): PosData {
       if (!g.options.some((x) => ids.includes(x.id))) ids.push(g.options[Math.min(1, g.options.length - 1)].id);
     }
     o.lines.push(makeLine({ item, category: catOf(item), settings, mods: modsFor(item, modifierGroups, ids), note, qty }));
+    if (item.stock != null) item.stock = Math.max(0, item.stock - qty);
   }
 
-  function send(o: Order, at: number): Ticket[] {
-    const ids = o.lines.filter((l) => !l.sentAt).map((l) => l.id);
-    const label = orderLabel(o, tables);
-    const made = ticketsFor(o, ids, label, at);
+  /** Sends what is unsent, holding later courses the way the till does. */
+  function send(o: Order, at: number, coursing = settings.coursing): Ticket[] {
+    const sending = o.lines.filter((l) => !l.sentAt);
+    const fired = courseToFire(o, sending, tickets, coursing);
+    o.firedCourse = fired;
+    const made = ticketsFor(o, sending.map((l) => l.id), orderLabel(o, tables), at, fired, coursing);
     const round = made[0]?.round ?? 1;
-    for (const l of o.lines) if (ids.includes(l.id)) { l.sentAt = at; l.round = round; }
+    for (const l of sending) {
+      l.sentAt = at;
+      l.round = round;
+    }
     return made;
+  }
+
+  function fire(o: Order, course: number, at: number, list: Ticket[]) {
+    o.firedCourse = course;
+    for (const t of list) if (t.orderId === o.id && t.status === "held" && t.course <= course) { t.status = "new"; t.createdAt = at; }
+  }
+
+  function ready(list: Ticket[], at: number, station?: string, served = false) {
+    for (const t of list) {
+      if (station && t.station !== station) continue;
+      if (t.status !== "new") continue;
+      t.status = served ? "served" : "ready";
+      t.readyAt = at;
+      t.items.forEach((i) => (i.done = true));
+    }
   }
 
   function pay(o: Order, at: number, method: PayMethod, tipPct = 0) {
@@ -304,9 +362,6 @@ export function createSeed(now = Date.now()): PosData {
     o.closedAt = at;
   }
 
-  const orders: Order[] = [];
-  const tickets: Ticket[] = [];
-
   // Finished orders spread across the afternoon.
   const start = day.openedAt + 15 * 60_000;
   const span = now - 50 * 60_000 - start;
@@ -315,65 +370,92 @@ export function createSeed(now = Date.now()): PosData {
     const at = start + Math.floor((span * n) / finished);
     const type: OrderType = n % 5 === 3 ? "takeaway" : "dine-in";
     const table = type === "dine-in" ? pick(tables) : null;
-    const guests = table ? Math.max(1, Math.min(table.seats, 1 + Math.floor(rand() * table.seats))) : 1;
-    const o = newOrder(type, at, table?.id ?? null, guests);
-    if (type === "takeaway") o.customer.name = pick(["Jordan", "Priya", "Tom", "Mei"]);
-    for (let g = 0; g < guests; g++) {
+    const size = table ? Math.max(1, Math.min(table.seats, 1 + Math.floor(rand() * table.seats))) : 1;
+    const o = newOrder(type, at, table?.id ?? null, size);
+    if (type === "takeaway") {
+      const g = n % 2 === 0 ? guests[0] : null;
+      o.customer.name = g ? g.name : pick(["Mei", "Sophie", "Dan"]);
+      if (g) { o.customer.phone = g.phone; o.guestId = g.id; }
+    }
+    for (let g = 0; g < size; g++) {
       add(o, pick(food));
       if (rand() > 0.35) add(o, pick(drinks));
     }
     if (rand() > 0.6) add(o, pick(food.filter((i) => catOf(i)!.name === "Sides")));
-    send(o, at + 60_000);
-    if (n === 4) o.lines[0].comp = { reason: "Sent back, too salty", by: server.id, approvedBy: manager.id, at: at + 30 * 60_000 };
+    send(o, at + 60_000, false);
+    if (n === 4) o.lines[0].comp = { reason: "Quality issue", by: server.id, approvedBy: manager.id, at: at + 30 * 60_000 };
     if (n === 7) o.discount = { kind: "percent", value: 10, reason: "Regular guest", by: server.id, approvedBy: null };
-    if (n === 9 && o.lines.length > 1) o.lines[o.lines.length - 1].voided = { reason: "Rang in twice", by: server.id, approvedBy: manager.id, at: at + 2 * 60_000 };
+    if (n === 9 && o.lines.length > 1) o.lines[o.lines.length - 1].voided = { reason: "Wrong item", by: server.id, approvedBy: manager.id, at: at + 2 * 60_000 };
     const method: PayMethod = n % 4 === 1 ? "cash" : "card";
     const paidAt = Math.min(now - 60_000, at + (35 + Math.floor(rand() * 40)) * 60_000);
     pay(o, paidAt, method, type === "takeaway" && n % 2 === 0 ? 10 : 0);
     if (n === 11) {
-      o.refunds.push({ id: uid(), amount: 400, method: o.payments[0].method, reason: "Chips arrived cold", by: server.id, approvedBy: manager.id, at: o.closedAt! + 5 * 60_000 });
+      o.refunds.push({ id: uid(), amount: 400, method: o.payments[0].method, reason: "Quality issue", by: server.id, approvedBy: manager.id, at: o.closedAt! + 5 * 60_000 });
     }
     orders.push(o);
   }
 
-  // Tables still sitting, so the floor and the kitchen have something on them.
-  const t3 = newOrder("dine-in", now - 31 * 60_000, tables[2].id, 2);
+  // Table 3: starters eaten, mains cooking for 12 minutes.
+  const t3 = newOrder("dine-in", now - 38 * 60_000, tables[2].id, 2);
+  add(t3, byName("Burrata and tomato"));
   add(t3, byName("Sirloin steak"), 1, ["o-medrare", "o-pepper"]);
   add(t3, byName("Fish and chips"));
   add(t3, byName("House red, 175ml"), 2);
-  const t3tickets = send(t3, now - 19 * 60_000);
-  for (const t of t3tickets) if (t.station === "Bar") { t.status = "ready"; t.readyAt = now - 16 * 60_000; t.items.forEach((i) => (i.done = true)); }
+  const t3t = send(t3, now - 34 * 60_000);
+  ready(t3t, now - 30 * 60_000, "Bar", true);
+  ready(t3t.filter((t) => t.course === 1), now - 24 * 60_000, undefined, true);
+  fire(t3, 2, now - 12 * 60_000, t3t);
   orders.push(t3);
-  tickets.push(...t3tickets);
+  tickets.push(...t3t);
 
+  // Table 7: a nut allergy, mains cooking, drinks ready at the bar.
   const t7 = newOrder("dine-in", now - 12 * 60_000, tables[6].id, 2);
   t7.allergy = "Nut allergy";
   add(t7, byName("Mushroom risotto"));
   add(t7, byName("Beef burger"), 1, ["o-well", "o-cheese"], "No sesame bun");
   add(t7, byName("Lemonade"), 2);
-  const t7tickets = send(t7, now - 7 * 60_000);
-  for (const t of t7tickets) if (t.station === "Bar") { t.status = "ready"; t.readyAt = now - 5 * 60_000; t.items.forEach((i) => (i.done = true)); }
+  const t7t = send(t7, now - 7 * 60_000);
+  ready(t7t, now - 5 * 60_000, "Bar");
   orders.push(t7);
-  tickets.push(...t7tickets);
+  tickets.push(...t7t);
 
+  // Table 9: starters cooking, mains held until the server fires them.
+  const t9 = newOrder("dine-in", now - 6 * 60_000, tables[8].id, 2);
+  add(t9, byName("Soup of the day"), 2);
+  add(t9, byName("Pie of the day"));
+  add(t9, byName("Fish and chips"));
+  add(t9, byName("Sparkling water"));
+  const t9t = send(t9, now - 3 * 60_000);
+  orders.push(t9);
+  tickets.push(...t9t);
+
+  // Table 11: finished eating, bill on the table.
   const t11 = newOrder("dine-in", now - 75 * 60_000, tables[10].id, 5);
   add(t11, byName("Chicken tikka masala"), 2, ["o-medspice"]);
   add(t11, byName("Pie of the day"), 2);
   add(t11, byName("Garden salad"));
   add(t11, byName("Lager, pint"), 3);
   add(t11, byName("Sticky toffee pudding"), 2);
-  const t11tickets = send(t11, now - 70 * 60_000);
-  for (const t of t11tickets) { t.status = "ready"; t.readyAt = now - 50 * 60_000; t.items.forEach((i) => (i.done = true)); }
+  const t11t = send(t11, now - 70 * 60_000, false);
+  ready(t11t, now - 50 * 60_000, undefined, true);
   t11.billPrintedAt = now - 4 * 60_000;
   orders.push(t11);
 
+  // A takeaway for a regular, due in 15 minutes.
   const away = newOrder("takeaway", now - 4 * 60_000, null, 1);
-  away.customer.name = "Jordan";
-  away.customer.phone = "07700 900123";
+  away.customer = { name: guests[0].name, phone: guests[0].phone, address: "" };
+  away.guestId = guests[0].id;
+  away.readyBy = quarter(now + 10 * 60_000);
   add(away, byName("Fish and chips"), 2);
   add(away, byName("Chips"));
   tickets.push(...send(away, now - 3 * 60_000));
   orders.push(away);
+
+  const bookings: Booking[] = [
+    { id: uid(), name: "Priya Patel", phone: guests[1].phone, size: 4, at: quarter(now + 40 * 60_000), quoteMin: null, tableId: tables[3].id, note: "Window if possible", status: "booked", orderId: null, createdAt: now - 3 * 86400_000 },
+    { id: uid(), name: "Tom Okafor", phone: guests[2].phone, size: 6, at: quarter(now + 100 * 60_000), quoteMin: null, tableId: tables[5].id, note: "Birthday", status: "booked", orderId: null, createdAt: now - 86400_000 },
+    { id: uid(), name: "Mei", phone: "", size: 2, at: now - 6 * 60_000, quoteMin: 15, tableId: null, note: "", status: "waiting", orderId: null, createdAt: now - 6 * 60_000 },
+  ];
 
   return {
     settings,
@@ -386,5 +468,8 @@ export function createSeed(now = Date.now()): PosData {
     tickets,
     days: [day],
     currentDayId: day.id,
+    shifts,
+    guests,
+    bookings,
   };
 }

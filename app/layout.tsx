@@ -7,7 +7,9 @@ const mono = Geist_Mono({ subsets: ["latin"], variable: "--font-mono" });
 
 export const metadata: Metadata = {
   title: "POS",
-  description: "A minimal restaurant point of sale.",
+  applicationName: "POS",
+  description: "A calm, simple till for restaurants, cafes and bars.",
+  appleWebApp: { capable: true, title: "POS", statusBarStyle: "default" },
 };
 
 export const viewport: Viewport = {

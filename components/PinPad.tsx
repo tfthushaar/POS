@@ -13,7 +13,10 @@ export default function PinPad(props: { check: (pin: string) => boolean; length?
     const next = pin + d;
     setPin(next);
     if (next.length === len) {
-      if (!props.check(next)) {
+      if (props.check(next)) {
+        // Accepted: clear for the next person if this pad stays on screen.
+        setTimeout(() => setPin(""), 250);
+      } else {
         setBad(true);
         setTimeout(() => {
           setBad(false);

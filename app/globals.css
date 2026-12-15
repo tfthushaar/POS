@@ -380,8 +380,9 @@ a {
 /* ---------- shell ---------- */
 
 .app {
+  --bar-h: 52px;
   display: grid;
-  grid-template-rows: 52px 1fr;
+  grid-template-rows: var(--bar-h) 1fr;
   height: 100dvh;
   overflow: hidden;
 }
@@ -922,6 +923,16 @@ a {
   line-height: 1;
 }
 
+/* Guests and total share a line when they fit and stack when the tile is narrow. */
+.table .t-foot {
+  flex-wrap: wrap;
+  column-gap: 8px;
+}
+
+.table .t-foot > span {
+  white-space: nowrap;
+}
+
 .table.busy {
   background: var(--fg);
   color: var(--bg);
@@ -1358,6 +1369,124 @@ a {
   font-weight: 700;
 }
 
+/* ---------- additions ---------- */
+
+.toast {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.toast-act {
+  background: transparent;
+  border: 0;
+  color: var(--bg);
+  font-weight: 650;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  padding: 0;
+}
+
+.course-head {
+  padding: 8px 16px 4px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--mute);
+  border-bottom: 1px solid var(--line);
+  display: flex;
+  justify-content: space-between;
+}
+
+.fire {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border: 1px solid var(--fg);
+  border-radius: var(--r);
+  padding: 6px 6px 6px 12px;
+  font-size: 13px;
+}
+
+.kt.held {
+  opacity: 0.55;
+  border-style: dashed;
+}
+
+.kt-due {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.suggest {
+  border: 1px solid var(--line-2);
+  border-radius: var(--r);
+  overflow: hidden;
+}
+
+.suggest button {
+  display: flex;
+  justify-content: space-between;
+  width: 100%;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg);
+  padding: 10px 12px;
+  text-align: left;
+  gap: 12px;
+}
+
+.suggest button:last-child {
+  border-bottom: 0;
+}
+
+.suggest button:hover {
+  background: var(--soft);
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--line);
+}
+
+.list-row {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr) auto;
+  gap: 14px;
+  align-items: center;
+  padding: 12px 4px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: transparent;
+  text-align: left;
+  width: 100%;
+}
+
+.list-row:hover {
+  background: var(--soft);
+}
+
+.list-row.past {
+  color: var(--faint);
+}
+
+.scroll-x {
+  overflow-x: auto;
+  max-width: 100%;
+}
+
+.table .t-tag {
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.sheet-head {
+  display: none;
+}
+
 /* ---------- small screens ---------- */
 
 .only-sm {
@@ -1375,13 +1504,38 @@ a {
     display: flex !important;
   }
 
+  /* On a phone the header takes two rows, so every screen's name stays in view without scrolling. */
+  .app {
+    --bar-h: 92px;
+  }
+
   .bar {
-    gap: 12px;
+    flex-wrap: wrap;
+    align-content: center;
+    gap: 4px 12px;
     padding: 0 10px;
   }
 
   .brand {
-    display: none;
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    padding-left: 4px;
+  }
+
+  .nav {
+    order: 3;
+    flex: 1 0 100%;
+    gap: 2px;
+  }
+
+  .nav a {
+    flex: 1 1 0;
+    max-width: 120px;
+    text-align: center;
+    padding: 6px 2px;
+    font-size: 14px;
   }
 
   .register {
@@ -1401,16 +1555,97 @@ a {
     white-space: nowrap;
   }
 
+  .tiles {
+    grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
+    grid-auto-rows: 76px;
+    padding: 10px;
+    gap: 6px;
+  }
+
+  .menu-top {
+    padding: 8px 10px;
+  }
+
+  /* On a phone the ticket is a bar at the bottom that opens into a full-screen sheet. */
   .ticket {
     border-left: 0;
     border-top: 1px solid var(--fg);
-    max-height: 58dvh;
+  }
+
+  .ticket:not(.folded) {
+    position: fixed;
+    inset: var(--bar-h) 0 0 0;
+    z-index: 30;
+    border-top: 0;
   }
 
   .ticket.folded .lines,
   .ticket.folded .sums,
-  .ticket.folded .ticket-head {
-    display: none;
+  .ticket.folded .ticket-head,
+  .ticket.folded .more-acts {
+    display: none !important;
+  }
+
+  .ticket .fold-btn {
+    margin: 8px 16px 0;
+    justify-content: space-between;
+  }
+
+  .ticket-foot {
+    padding: 8px 12px 12px;
+  }
+
+  .shade {
+    align-items: flex-end;
+    padding: 0;
+  }
+
+  .modal,
+  .modal.wide {
+    width: 100%;
+    border-radius: 14px 14px 0 0;
+    border-bottom: 0;
+    max-height: 92dvh;
+    padding: 18px 16px calc(16px + env(safe-area-inset-bottom));
+  }
+
+  .kds {
+    grid-template-columns: 1fr;
+  }
+
+  .floor {
+    grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+    gap: 8px;
+  }
+
+  .table {
+    height: 108px;
+    padding: 10px;
+  }
+
+  .stats {
+    grid-template-columns: repeat(2, 1fr);
+  }
+
+  .stat {
+    border-bottom: 1px solid var(--line);
+  }
+
+  .cols {
+    grid-template-columns: 1fr;
+  }
+
+  .form {
+    grid-template-columns: 1fr !important;
+  }
+
+  .list-row {
+    grid-template-columns: 52px minmax(0, 1fr) auto;
+    gap: 10px;
+  }
+
+  .h1 {
+    font-size: 20px;
   }
 
   .setup {
@@ -1428,9 +1663,5 @@ a {
 
   .page {
     padding: 16px 14px 64px;
-  }
-
-  .who .name {
-    display: none;
   }
 }

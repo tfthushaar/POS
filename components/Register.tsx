@@ -2,11 +2,11 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { money, toMajorInput, toMinor } from "@/lib/money";
-import { allergensIn, elapsedMin, orderLabel, TYPE_LABEL } from "@/lib/orders";
+import { allergensIn, clock, elapsedMin, orderLabel, plural, seated, soldOut, TYPE_LABEL } from "@/lib/orders";
 import { useMe, useNow, useSession } from "@/lib/session";
 import { useCurrentDay, usePos } from "@/lib/store";
-import { computeTotals, lineGross } from "@/lib/totals";
-import { ALLERGENS, type Item, type Order, type OrderType, type Staff } from "@/lib/types";
+import { computeTotals, lineGross, lineUnit } from "@/lib/totals";
+import { ALLERGENS, COURSES, type Guest, type Item, type Order, type OrderLine, type OrderType, type Staff } from "@/lib/types";
 import { approve } from "./Approval";
 import ItemOptions from "./ItemOptions";
 import OpenDay from "./OpenDay";
@@ -19,6 +19,7 @@ type ModalState =
   | null
   | { kind: "options"; item: Item; lineId?: string }
   | { kind: "table" }
+  | { kind: "move"; lineId: string }
   | { kind: "details" }
   | { kind: "pay"; orderId: string }
   | { kind: "discount" }
@@ -38,7 +39,6 @@ export default function Register() {
 function Till({ me }: { me: Staff }) {
   const categories = usePos((s) => s.categories);
   const items = usePos((s) => s.items);
-  const tables = usePos((s) => s.tables);
   const orders = usePos((s) => s.orders);
   const groups = usePos((s) => s.modifierGroups);
   const fmt = useFmt();
@@ -49,11 +49,7 @@ function Till({ me }: { me: Staff }) {
 
   const [cat, setCat] = useState("all");
   const [q, setQ] = useState("");
-  const [draft, setDraft] = useState<{ type: OrderType; tableId: string | null; guests: number }>({
-    type: "dine-in",
-    tableId: null,
-    guests: 2,
-  });
+  const [draft, setDraft] = useState<{ type: OrderType; tableId: string | null; guests: number }>({ type: "dine-in", tableId: null, guests: 2 });
   const [sel, setSel] = useState<string | null>(null);
   const [modal, setModal] = useState<ModalState>(null);
   const [folded, setFolded] = useState(true);
@@ -62,9 +58,12 @@ function Till({ me }: { me: Staff }) {
   // Leaving the till with an empty order should not leave a ghost order behind.
   const current = useRef<string | null>(null);
   current.current = order?.id ?? null;
-  useEffect(() => () => {
-    if (current.current) usePos.getState().discardIfEmpty(current.current);
-  }, []);
+  useEffect(
+    () => () => {
+      if (current.current) usePos.getState().discardIfEmpty(current.current);
+    },
+    [],
+  );
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -80,11 +79,26 @@ function Till({ me }: { me: Staff }) {
 
   const allergyHits = useMemo(() => allergensIn(order?.allergy ?? ""), [order?.allergy]);
 
+  // Best sellers from past orders, so the usual things are one tap away.
+  const popular = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const o of orders) {
+      if (o.status !== "paid") continue;
+      for (const l of o.lines) if (!l.voided) counts.set(l.itemId, (counts.get(l.itemId) ?? 0) + l.qty);
+    }
+    return [...counts.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .map(([id]) => items.find((i) => i.id === id))
+      .filter((i): i is Item => !!i)
+      .slice(0, 12);
+  }, [orders, items]);
+
   const visible = useMemo(() => {
     const term = q.trim().toLowerCase();
     if (term) return items.filter((i) => i.name.toLowerCase().includes(term));
+    if (cat === "popular") return popular;
     return cat === "all" ? items : items.filter((i) => i.categoryId === cat);
-  }, [items, cat, q]);
+  }, [items, cat, q, popular]);
 
   function ensureOrder(): string | null {
     if (order) return order.id;
@@ -93,8 +107,15 @@ function Till({ me }: { me: Staff }) {
     return id;
   }
 
+  function addToOrder(lines: { itemId: string; optionIds: string[]; note: string; qty: number }[]) {
+    const id = ensureOrder();
+    if (!id) return;
+    const short = act.addLines(id, lines);
+    if (short.length) toast(`Not enough left: ${[...new Set(short)].join(", ")}`);
+  }
+
   async function tapItem(item: Item) {
-    if (!item.available) {
+    if (soldOut(item)) {
       toast(`${item.name} is sold out`);
       return;
     }
@@ -115,15 +136,19 @@ function Till({ me }: { me: Staff }) {
       setModal({ kind: "options", item });
       return;
     }
-    const id = ensureOrder();
-    if (id) act.addLines(id, [{ itemId: item.id, optionIds: [], note: "", qty: 1 }]);
+    addToOrder([{ itemId: item.id, optionIds: [], note: "", qty: 1 }]);
+  }
+
+  function resetTill() {
+    setOrder(null);
+    setSel(null);
+    setFolded(true);
+    setDraft((d) => ({ type: d.type, tableId: null, guests: 2 }));
   }
 
   function newOrder() {
     if (order) act.discardIfEmpty(order.id);
-    setOrder(null);
-    setSel(null);
-    setDraft({ type: draft.type, tableId: null, guests: 2 });
+    resetTill();
   }
 
   function switchTo(id: string) {
@@ -142,7 +167,6 @@ function Till({ me }: { me: Staff }) {
   const type = order?.type ?? draft.type;
   const tableId = order ? order.tableId : draft.tableId;
   const guests = order ? order.guests : draft.guests;
-  const table = tables.find((t) => t.id === tableId);
 
   return (
     <div className="register">
@@ -150,6 +174,11 @@ function Till({ me }: { me: Staff }) {
         <button className={cat === "all" && !q ? "on" : ""} onClick={() => { setCat("all"); setQ(""); }}>
           All
         </button>
+        {popular.length > 0 && (
+          <button className={cat === "popular" && !q ? "on" : ""} onClick={() => { setCat("popular"); setQ(""); }}>
+            Popular
+          </button>
+        )}
         {categories.map((c) => (
           <button key={c.id} className={cat === c.id && !q ? "on" : ""} onClick={() => { setCat(c.id); setQ(""); }}>
             {c.name}
@@ -175,30 +204,42 @@ function Till({ me }: { me: Staff }) {
             }}
           />
         </div>
-        <QuickOrder onLines={(lines, meta) => {
-          const id = ensureOrder();
-          if (!id) return;
-          if (meta) act.patchOrder(id, meta);
-          act.addLines(id, lines);
-        }} />
+        <QuickOrder
+          onLines={(lines, meta) => {
+            const id = ensureOrder();
+            if (!id) return;
+            if (meta) act.patchOrder(id, meta);
+            const short = act.addLines(id, lines);
+            if (short.length) toast(`Not enough left: ${[...new Set(short)].join(", ")}`);
+          }}
+        />
         <div className="tiles">
           {visible.map((i) => {
+            const out = soldOut(i);
             const hits = i.allergens.filter((a) => allergyHits.includes(a));
             return (
-              <button
-                key={i.id}
-                className={`tile${i.available ? "" : " out"}${hits.length ? " warn" : ""}`}
-                onClick={() => void tapItem(i)}
-              >
+              <button key={i.id} className={`tile${out ? " out" : ""}${hits.length && !out ? " warn" : ""}`} onClick={() => void tapItem(i)}>
                 <span className="name">{i.name}</span>
                 <span className="meta">
                   <span className="num">{money(i.price, fmt)}</span>
-                  {!i.available ? <span>Sold out</span> : hits.length ? <span className="strong" style={{ color: "var(--fg)" }}>Contains {hits[0]}</span> : i.modifierGroupIds.length ? <span className="faint">Options</span> : null}
+                  {out ? (
+                    <span>Sold out</span>
+                  ) : hits.length ? (
+                    <span className="strong" style={{ color: "var(--fg)" }}>Contains {hits[0]}</span>
+                  ) : i.stock != null && i.stock <= 10 ? (
+                    <span className="strong" style={{ color: "var(--fg)" }}>{i.stock} left</span>
+                  ) : i.modifierGroupIds.length ? (
+                    <span className="faint">Options</span>
+                  ) : null}
                 </span>
               </button>
             );
           })}
-          {visible.length === 0 && <div className="empty" style={{ gridColumn: "1 / -1" }}>Nothing matches “{q}”.</div>}
+          {visible.length === 0 && (
+            <div className="empty" style={{ gridColumn: "1 / -1" }}>
+              {q ? `Nothing matches "${q}".` : "No items here yet. Add some in Setup, Menu."}
+            </div>
+          )}
         </div>
       </section>
 
@@ -214,38 +255,23 @@ function Till({ me }: { me: Staff }) {
               New
             </button>
           </div>
-          <div className="between">
-            <div className="row" style={{ minWidth: 0 }}>
-              {type === "dine-in" ? (
-                <button className="btn sm" onClick={() => setModal({ kind: "table" })}>
-                  {table ? `Table ${table.name} · ${guests}` : "Choose table"}
-                </button>
-              ) : (
-                <button className="btn sm" onClick={() => setModal({ kind: "details" })} style={{ maxWidth: 200, overflow: "hidden", textOverflow: "ellipsis" }}>
-                  {order?.customer.name || "Add name"}
-                </button>
-              )}
-              <button className="btn ghost sm" onClick={() => setModal({ kind: "details" })}>
-                Details
-              </button>
-            </div>
-            <div className="row">
-              {order && <span className="mute small num">#{order.number}</span>}
-              {openOthers.length > 0 && (
-                <button className="btn ghost sm" onClick={() => setModal({ kind: "open" })}>
-                  Open {openOthers.length}
-                </button>
-              )}
-            </div>
-          </div>
+          <TicketWho order={order} type={type} tableId={tableId} guests={guests} openCount={openOthers.length} onTable={() => setModal({ kind: "table" })} onDetails={() => setModal({ kind: "details" })} onOpen={() => setModal({ kind: "open" })} />
           {order?.allergy && <div className="alert">Allergy: {order.allergy}</div>}
+          {order && <FireBar order={order} />}
         </div>
 
-        <TicketBody order={order} me={me} sel={sel} setSel={setSel} onEdit={(lineId) => {
-          const line = order?.lines.find((l) => l.id === lineId);
-          const item = items.find((i) => i.id === line?.itemId);
-          if (item) setModal({ kind: "options", item, lineId });
-        }} />
+        <TicketBody
+          order={order}
+          me={me}
+          sel={sel}
+          setSel={setSel}
+          onEdit={(lineId) => {
+            const line = order?.lines.find((l) => l.id === lineId);
+            const item = items.find((i) => i.id === line?.itemId);
+            if (item) setModal({ kind: "options", item, lineId });
+          }}
+          onMove={(lineId) => setModal({ kind: "move", lineId })}
+        />
 
         <TicketFoot
           order={order}
@@ -259,45 +285,88 @@ function Till({ me }: { me: Staff }) {
             setModal({ kind: "pay", orderId: order.id });
           }}
           onDiscount={() => setModal({ kind: "discount" })}
-          onCleared={() => {
-            setOrder(null);
-            setSel(null);
+          onCleared={(snapshot, text) => {
+            resetTill();
+            toast(text, {
+              label: "Undo",
+              run: () => {
+                if (usePos.getState().restoreOrder(snapshot)) setOrder(snapshot.id);
+                else toast("Someone has been seated there since");
+              },
+            });
           }}
         />
       </aside>
 
-      {modal?.kind === "options" && (() => {
-        const line = modal.lineId ? order?.lines.find((l) => l.id === modal.lineId) : undefined;
-        return (
-          <ItemOptions
-            item={modal.item}
-            editing={!!line}
-            initial={line ? { optionIds: line.mods.map((x) => x.id), qty: line.qty, note: line.note } : undefined}
-            onClose={() => setModal(null)}
-            onSave={(r) => {
-              if (line && order) {
-                act.setLineMods(order.id, line.id, r.optionIds);
-                act.setLineNote(order.id, line.id, r.note);
-              } else {
-                const id = ensureOrder();
-                if (id) act.addLines(id, [{ itemId: modal.item.id, optionIds: r.optionIds, note: r.note, qty: r.qty }]);
-              }
-              setModal(null);
-            }}
-          />
-        );
-      })()}
+      {modal?.kind === "options" &&
+        (() => {
+          const line = modal.lineId ? order?.lines.find((l) => l.id === modal.lineId) : undefined;
+          return (
+            <ItemOptions
+              item={modal.item}
+              editing={!!line}
+              initial={line ? { optionIds: line.mods.map((x) => x.id), qty: line.qty, note: line.note } : undefined}
+              onClose={() => setModal(null)}
+              onSave={(r) => {
+                if (line && order) {
+                  act.setLineMods(order.id, line.id, r.optionIds);
+                  act.setLineNote(order.id, line.id, r.note);
+                } else {
+                  addToOrder([{ itemId: modal.item.id, optionIds: r.optionIds, note: r.note, qty: r.qty }]);
+                }
+                setModal(null);
+              }}
+            />
+          );
+        })()}
 
       {modal?.kind === "table" && (
         <TablePicker
-          currentOrderId={order?.id ?? null}
+          title="Choose a table"
+          current={order}
           tableId={tableId}
           guests={guests}
+          askGuests
           onClose={() => setModal(null)}
-          onOpenOrder={switchTo}
-          onPick={(tid, g) => {
+          onFree={(tid, g) => {
             if (order) act.patchOrder(order.id, { tableId: tid, guests: g });
             else setDraft({ ...draft, tableId: tid, guests: g });
+            setModal(null);
+          }}
+          onBusy={(target) => {
+            if (!order || order.lines.length === 0) return switchTo(target.id);
+            return "ask";
+          }}
+          onMerge={(target) => {
+            if (!order) return;
+            if (usePos.getState().mergeInto(order.id, target.id)) {
+              setOrder(target.id);
+              toast("Orders joined");
+            } else toast("Part of this bill is paid, so it cannot be moved.");
+            setModal(null);
+          }}
+          onOpenOther={(target) => switchTo(target.id)}
+        />
+      )}
+
+      {modal?.kind === "move" && order && (
+        <TablePicker
+          title={`Move ${order.lines.find((l) => l.id === modal.lineId)?.name ?? "item"} to`}
+          current={order}
+          tableId={null}
+          guests={1}
+          onClose={() => setModal(null)}
+          onFree={(tid) => {
+            const id = usePos.getState().createOrder({ type: "dine-in", tableId: tid, guests: 1 }, me.id);
+            if (id && usePos.getState().moveLines(order.id, [modal.lineId], id)) toast("Moved");
+            else toast("Part of this bill is paid, so items cannot be moved.");
+            setSel(null);
+            setModal(null);
+          }}
+          onBusy={(target) => {
+            if (usePos.getState().moveLines(order.id, [modal.lineId], target.id)) toast("Moved");
+            else toast("Part of this bill is paid, so items cannot be moved.");
+            setSel(null);
             setModal(null);
           }}
         />
@@ -330,12 +399,76 @@ function Till({ me }: { me: Staff }) {
           onClose={() => setModal(null)}
           onDone={() => {
             setModal(null);
-            setOrder(null);
-            setSel(null);
-            setDraft({ type: draft.type, tableId: null, guests: 2 });
+            resetTill();
           }}
         />
       )}
+    </div>
+  );
+}
+
+function TicketWho(props: {
+  order: Order | null;
+  type: OrderType;
+  tableId: string | null;
+  guests: number;
+  openCount: number;
+  onTable: () => void;
+  onDetails: () => void;
+  onOpen: () => void;
+}) {
+  const tables = usePos((s) => s.tables);
+  const locale = usePos((s) => s.settings.locale);
+  const table = tables.find((t) => t.id === props.tableId);
+  const o = props.order;
+  return (
+    <div className="between">
+      <div className="row" style={{ minWidth: 0 }}>
+        {props.type === "dine-in" ? (
+          <button className="btn sm" onClick={props.onTable}>
+            {table ? `Table ${table.name} · ${plural(props.guests, "guest")}` : "Choose table"}
+          </button>
+        ) : (
+          <button className="btn sm" onClick={props.onDetails} style={{ maxWidth: 190, overflow: "hidden", textOverflow: "ellipsis" }}>
+            {o?.customer.name || "Add name"}
+            {o?.readyBy ? ` · ${clock(o.readyBy, locale)}` : ""}
+          </button>
+        )}
+        <button className="btn ghost sm" onClick={props.onDetails}>
+          Details
+        </button>
+      </div>
+      <div className="row">
+        {o && <span className="mute small num">#{o.number}</span>}
+        {props.openCount > 0 && (
+          <button className="btn ghost sm" onClick={props.onOpen}>
+            Open {props.openCount}
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** Shown only while a later course is waiting: one tap tells the kitchen to start it. */
+function FireBar({ order }: { order: Order }) {
+  const tickets = usePos((s) => s.tickets);
+  const held = tickets.filter((t) => t.orderId === order.id && t.status === "held");
+  if (!held.length) return null;
+  const next = Math.min(...held.map((t) => t.course));
+  const name = COURSES[next] ?? "next course";
+  return (
+    <div className="fire">
+      <span>{name} waiting</span>
+      <button
+        className="btn primary sm"
+        onClick={() => {
+          usePos.getState().fireNext(order.id);
+          toast(`${name} sent to the kitchen`);
+        }}
+      >
+        Start {name.toLowerCase()}
+      </button>
     </div>
   );
 }
@@ -346,8 +479,11 @@ function TicketBody(props: {
   sel: string | null;
   setSel: (id: string | null) => void;
   onEdit: (lineId: string) => void;
+  onMove: (lineId: string) => void;
 }) {
   const { order, me, sel, setSel } = props;
+  const coursing = usePos((s) => s.settings.coursing);
+  const tickets = usePos((s) => s.tickets);
   const act = usePos.getState();
   if (!order || order.lines.length === 0) {
     return (
@@ -358,76 +494,96 @@ function TicketBody(props: {
   }
   const fmt = { currency: order.pricing.currency, locale: order.pricing.locale };
 
-  async function voidLine(lineId: string, name: string) {
-    const ok = await approve({ title: `Void ${name}`, detail: "It has gone to the kitchen.", reasons: VOID_REASONS, needManager: true, me });
-    if (ok && order) act.voidLine(order.id, lineId, { reason: ok.reason, by: me.id, approvedBy: ok.approvedBy, at: Date.now() });
+  const courses = [...new Set(order.lines.filter((l) => !l.voided).map((l) => l.course))].sort((a, b) => a - b);
+  const grouped = coursing && courses.filter((c) => c > 0).length > 1;
+  const heldCourses = new Set(tickets.filter((t) => t.orderId === order.id && t.status === "held").map((t) => t.course));
+
+  function removeLine(line: OrderLine) {
+    if (!order) return;
+    const index = order.lines.findIndex((l) => l.id === line.id);
+    const snapshot = structuredClone(line);
+    act.setQty(order.id, line.id, 0);
+    setSel(null);
+    toast(`Removed ${line.name}`, { label: "Undo", run: () => usePos.getState().restoreLine(order.id, snapshot, index) });
   }
 
-  async function compLine(lineId: string, name: string, undo: boolean) {
+  async function voidLine(line: OrderLine) {
+    const ok = await approve({ title: `Void ${line.name}`, detail: "It has gone to the kitchen. The kitchen screen will show it as void.", reasons: VOID_REASONS, needManager: true, me });
+    if (ok && order) act.voidLine(order.id, line.id, { reason: ok.reason, by: me.id, approvedBy: ok.approvedBy, at: Date.now() });
+  }
+
+  async function compLine(line: OrderLine) {
     if (!order) return;
-    if (undo) {
-      const ok = await approve({ title: `Charge for ${name} again`, reasons: [], needManager: true, me });
-      if (ok) act.compLine(order.id, lineId, null);
+    if (line.comp) {
+      const ok = await approve({ title: `Charge for ${line.name} again`, reasons: [], needManager: true, me });
+      if (ok) act.compLine(order.id, line.id, null);
       return;
     }
-    const ok = await approve({ title: `Comp ${name}`, detail: "The guest will not pay for it.", reasons: COMP_REASONS, needManager: true, me });
-    if (ok) act.compLine(order.id, lineId, { reason: ok.reason, by: me.id, approvedBy: ok.approvedBy, at: Date.now() });
+    const ok = await approve({ title: `Give ${line.name} free`, detail: "The guest will not pay for it.", reasons: COMP_REASONS, needManager: true, me });
+    if (ok) act.compLine(order.id, line.id, { reason: ok.reason, by: me.id, approvedBy: ok.approvedBy, at: Date.now() });
   }
+
+  function again(line: OrderLine) {
+    if (!order) return;
+    const short = act.addLines(order.id, [{ itemId: line.itemId, optionIds: line.mods.map((m) => m.id), note: line.note, qty: line.qty }]);
+    if (short.length) toast(`Not enough ${line.name} left`);
+    else toast(`Added ${line.qty} more ${line.name}`);
+  }
+
+  const row = (l: OrderLine) => {
+    const open = sel === l.id;
+    const dead = !!l.voided;
+    return (
+      <div key={l.id} className={`line${!l.sentAt ? " fresh" : ""}${open ? " sel" : ""}${dead ? " dead" : ""}`} onClick={() => setSel(open ? null : l.id)}>
+        <span className="num">{l.qty}</span>
+        <div style={{ minWidth: 0 }}>
+          <div className={dead ? "strike" : ""}>{l.name}</div>
+          {l.mods.length > 0 && <div className="sub">{l.mods.map((x) => x.name).join(", ")}</div>}
+          {l.note && <div className="sub">Note: {l.note}</div>}
+          {l.voided && <div className="sub">Void · {l.voided.reason}</div>}
+          {l.comp && <div className="sub">Free · {l.comp.reason}</div>}
+        </div>
+        <span className={`num${l.comp ? " strike mute" : ""}`}>{money(l.comp ? l.qty * lineUnit(l) : lineGross(l), fmt)}</span>
+        {open && !dead && (
+          <div className="line-tools" onClick={(e) => e.stopPropagation()}>
+            {!l.sentAt ? (
+              <>
+                <div className="stepper">
+                  <button onClick={() => (l.qty === 1 ? removeLine(l) : act.setQty(order.id, l.id, l.qty - 1))} aria-label="One fewer">-</button>
+                  <span className="num">{l.qty}</span>
+                  <button onClick={() => { if (!act.setQty(order.id, l.id, l.qty + 1)) toast(`No more ${l.name} left`); }} aria-label="One more">+</button>
+                </div>
+                <button className="btn sm" onClick={() => props.onEdit(l.id)}>Edit</button>
+                <button className="btn sm" onClick={() => removeLine(l)}>Remove</button>
+              </>
+            ) : (
+              <>
+                <button className="btn sm" onClick={() => again(l)}>Again</button>
+                <button className="btn sm" onClick={() => void voidLine(l)}>Void</button>
+              </>
+            )}
+            <button className="btn sm" onClick={() => props.onMove(l.id)}>Move</button>
+            <button className="btn sm" onClick={() => void compLine(l)}>{l.comp ? "Charge again" : "Free"}</button>
+          </div>
+        )}
+      </div>
+    );
+  };
 
   return (
     <div className="lines">
-      {order.lines.map((l) => {
-        const open = sel === l.id;
-        const dead = !!l.voided;
-        return (
-          <div
-            key={l.id}
-            className={`line${!l.sentAt ? " fresh" : ""}${open ? " sel" : ""}${dead ? " dead" : ""}`}
-            onClick={() => setSel(open ? null : l.id)}
-          >
-            <span className="num">{l.qty}</span>
-            <div style={{ minWidth: 0 }}>
-              <div className={dead ? "strike" : ""}>{l.name}</div>
-              {l.mods.length > 0 && <div className="sub">{l.mods.map((x) => x.name).join(", ")}</div>}
-              {l.note && <div className="sub">Note: {l.note}</div>}
-              {l.voided && <div className="sub">Void · {l.voided.reason}</div>}
-              {l.comp && <div className="sub">Comp · {l.comp.reason}</div>}
-            </div>
-            <span className={`num${l.comp ? " strike mute" : ""}`}>
-              {money(l.comp ? l.qty * (l.unitPrice + l.mods.reduce((s, x) => s + x.price, 0)) : lineGross(l), fmt)}
-            </span>
-            {open && !dead && (
-              <div className="line-tools" onClick={(e) => e.stopPropagation()}>
-                {!l.sentAt ? (
-                  <>
-                    <div className="stepper">
-                      <button onClick={() => act.setQty(order.id, l.id, l.qty - 1)} aria-label="Fewer">-</button>
-                      <span className="num">{l.qty}</span>
-                      <button onClick={() => act.setQty(order.id, l.id, l.qty + 1)} aria-label="More">+</button>
-                    </div>
-                    <button className="btn sm" onClick={() => props.onEdit(l.id)}>
-                      Edit
-                    </button>
-                    <button className="btn sm" onClick={() => act.setQty(order.id, l.id, 0)}>
-                      Remove
-                    </button>
-                  </>
-                ) : (
-                  <>
-                    <span className="mute small" style={{ alignSelf: "center" }}>Sent</span>
-                    <button className="btn sm" onClick={() => void voidLine(l.id, l.name)}>
-                      Void
-                    </button>
-                  </>
-                )}
-                <button className="btn sm" onClick={() => void compLine(l.id, l.name, !!l.comp)}>
-                  {l.comp ? "Undo comp" : "Comp"}
-                </button>
+      {grouped
+        ? courses.map((c) => (
+            <div key={c}>
+              <div className="course-head">
+                <span>{COURSES[c]}</span>
+                {heldCourses.has(c) && <span>Waiting</span>}
               </div>
-            )}
-          </div>
-        );
-      })}
+              {order.lines.filter((l) => l.course === c).map(row)}
+            </div>
+          ))
+        : order.lines.map(row)}
+      {grouped && order.lines.filter((l) => l.voided && !courses.includes(l.course)).map(row)}
     </div>
   );
 }
@@ -439,7 +595,7 @@ function TicketFoot(props: {
   setFolded: (v: boolean) => void;
   onPay: () => void;
   onDiscount: () => void;
-  onCleared: () => void;
+  onCleared: (snapshot: Order, text: string) => void;
 }) {
   const { order, me } = props;
   const act = usePos.getState();
@@ -447,7 +603,7 @@ function TicketFoot(props: {
   const fmt = order ? { currency: order.pricing.currency, locale: order.pricing.locale } : settings;
   const m = (n: number) => money(n, fmt);
   const t = order ? computeTotals(order) : null;
-  const unsent = order ? order.lines.filter((l) => !l.sentAt && !l.voided).length : 0;
+  const unsent = order ? order.lines.filter((l) => !l.sentAt && !l.voided).reduce((n, l) => n + l.qty, 0) : 0;
   const anySent = order ? order.lines.some((l) => l.sentAt) : false;
   const count = order ? order.lines.filter((l) => !l.voided).reduce((s, l) => s + l.qty, 0) : 0;
   const p = order?.pricing;
@@ -460,23 +616,24 @@ function TicketFoot(props: {
       return;
     }
     if (!anySent) {
+      const snapshot = structuredClone(order);
       for (const l of order.lines) act.setQty(order.id, l.id, 0);
       act.discardIfEmpty(order.id);
-      props.onCleared();
+      props.onCleared(snapshot, `Order #${snapshot.number} cleared`);
       return;
     }
-    const ok = await approve({ title: `Void order #${order.number}`, detail: "Everything on it is cancelled.", reasons: ["Guest left", "Mistake", "Test order", "Other"], needManager: true, me });
+    const ok = await approve({ title: `Void order #${order.number}`, detail: "Everything on it is cancelled, and the kitchen is told.", reasons: ["Guest left", "Mistake", "Test order", "Other"], needManager: true, me });
     if (!ok) return;
     act.voidOrder(order.id, { reason: ok.reason, by: me.id, approvedBy: ok.approvedBy, at: Date.now() });
-    props.onCleared();
+    useSession.getState().setOrder(null);
     toast(`Order #${order.number} voided`);
   }
 
   return (
     <>
-      <button className="btn ghost only-sm" style={{ margin: "8px 16px 0", justifyContent: "space-between" }} onClick={() => props.setFolded(!props.folded)}>
-        <span>{count} items</span>
-        <span>{props.folded ? "Show ticket" : "Hide ticket"}</span>
+      <button className="btn only-sm fold-btn" onClick={() => props.setFolded(!props.folded)}>
+        <span>{props.folded ? (count ? `${plural(count, "item")}${t ? ` · ${m(t.balance)}` : ""}` : "Ticket is empty") : "Back to the menu"}</span>
+        <span className="strong">{props.folded ? "View ticket" : "Close"}</span>
       </button>
       {t && p && order && order.lines.length > 0 && (
         <div className="sums">
@@ -539,14 +696,27 @@ function TicketFoot(props: {
               if (n) toast(`Sent ${n} to the kitchen`);
             }}
           >
-            {unsent ? `Send ${unsent}` : anySent ? "Sent" : "Send"}
+            {unsent ? `Send ${unsent}` : anySent ? "All sent" : "Send"}
           </button>
           <button className="btn primary lg" disabled={!t || t.balance <= 0} onClick={props.onPay}>
             {t && t.balance > 0 ? `Pay ${m(t.balance)}` : "Pay"}
           </button>
         </div>
+        {order && order.lines.length === 0 && seated(order) && (
+          <div className="row more-acts" style={{ justifyContent: "flex-end" }}>
+            <button
+              className="btn ghost sm"
+              onClick={() => {
+                const snapshot = structuredClone(order);
+                if (act.freeTable(order.id)) props.onCleared(snapshot, `${orderLabel(snapshot, usePos.getState().tables)} is free`);
+              }}
+            >
+              Guests left, free the table
+            </button>
+          </div>
+        )}
         {order && order.lines.length > 0 && (
-          <div className="row" style={{ justifyContent: "space-between" }}>
+          <div className="row more-acts" style={{ justifyContent: "space-between" }}>
             <button className="btn ghost sm" onClick={props.onDiscount}>
               Discount
             </button>
@@ -569,23 +739,49 @@ function TicketFoot(props: {
   );
 }
 
+/**
+ * Pick a table. Free tables call `onFree`. A busy table calls `onBusy`; when that returns "ask",
+ * the picker offers to open that table's order or join this order onto it.
+ */
 function TablePicker(props: {
-  currentOrderId: string | null;
+  title: string;
+  current: Order | null;
   tableId: string | null;
   guests: number;
+  askGuests?: boolean;
   onClose: () => void;
-  onPick: (tableId: string, guests: number) => void;
-  onOpenOrder: (orderId: string) => void;
+  onFree: (tableId: string, guests: number) => void;
+  onBusy: (target: Order) => void | "ask";
+  onMerge?: (target: Order) => void;
+  onOpenOther?: (target: Order) => void;
 }) {
   const tables = usePos((s) => s.tables);
   const orders = usePos((s) => s.orders);
   const [tid, setTid] = useState<string | null>(props.tableId);
   const [guests, setGuests] = useState(props.guests);
-  const busy = new Map(orders.filter((o) => o.status === "open" && o.tableId && o.id !== props.currentOrderId).map((o) => [o.tableId!, o]));
+  const [asking, setAsking] = useState<Order | null>(null);
+  const busy = new Map(orders.filter((o) => o.status === "open" && o.tableId && o.id !== props.current?.id).map((o) => [o.tableId!, o]));
   const seats = tables.find((t) => t.id === tid)?.seats ?? 4;
 
+  if (asking) {
+    const name = tables.find((t) => t.id === asking.tableId)?.name ?? "";
+    return (
+      <Modal title={`Table ${name} already has an order`} onClose={props.onClose}>
+        <div className="col">
+          <button className="btn lg" onClick={() => props.onOpenOther?.(asking)}>
+            Open table {name}
+          </button>
+          <button className="btn primary lg" onClick={() => props.onMerge?.(asking)}>
+            Join this order onto table {name}
+          </button>
+          <span className="mute small">Joining moves every item here onto table {name}, including what the kitchen already has.</span>
+        </div>
+      </Modal>
+    );
+  }
+
   return (
-    <Modal title="Table" onClose={props.onClose}>
+    <Modal title={props.title} onClose={props.onClose}>
       <div className="grid-pick">
         {tables.map((t) => {
           const o = busy.get(t.id);
@@ -595,28 +791,34 @@ function TablePicker(props: {
               type="button"
               className={`choice${tid === t.id ? " on" : ""}`}
               style={o ? { borderStyle: "dashed" } : undefined}
-              onClick={() => (o ? props.onOpenOrder(o.id) : setTid(t.id))}
-              title={o ? "Busy: open its order" : `${t.seats} seats`}
+              onClick={() => {
+                if (!o) return props.askGuests ? setTid(t.id) : props.onFree(t.id, 1);
+                if (props.onBusy(o) === "ask") setAsking(o);
+              }}
             >
               {t.name}
-              {o ? <span className="small mute" style={{ display: "block", fontSize: 10 }}>busy</span> : null}
+              <span className="small mute" style={{ display: "block", fontSize: 10 }}>{o ? "in use" : plural(t.seats, "seat")}</span>
             </button>
           );
         })}
       </div>
-      <div className="col">
-        <span className="label">Guests</span>
-        <div className="choices">
-          {Array.from({ length: Math.max(8, seats) }, (_, i) => i + 1).map((n) => (
-            <button key={n} type="button" className={`choice num${guests === n ? " on" : ""}`} style={{ minWidth: 44 }} onClick={() => setGuests(n)}>
-              {n}
-            </button>
-          ))}
-        </div>
-      </div>
-      <button className="btn primary lg" disabled={!tid} onClick={() => tid && props.onPick(tid, guests)}>
-        Seat
-      </button>
+      {props.askGuests && (
+        <>
+          <div className="col">
+            <span className="label">Guests</span>
+            <div className="choices">
+              {Array.from({ length: Math.max(8, seats) }, (_, i) => i + 1).map((n) => (
+                <button key={n} type="button" className={`choice num${guests === n ? " on" : ""}`} style={{ minWidth: 44 }} onClick={() => setGuests(n)}>
+                  {n}
+                </button>
+              ))}
+            </div>
+          </div>
+          <button className="btn primary lg" disabled={!tid} onClick={() => tid && props.onFree(tid, guests)}>
+            Seat {guests} at table {tables.find((t) => t.id === tid)?.name ?? ""}
+          </button>
+        </>
+      )}
     </Modal>
   );
 }
@@ -625,34 +827,111 @@ function DetailsModal(props: {
   order: Order | null;
   type: OrderType;
   onClose: () => void;
-  onSave: (patch: { customer: Order["customer"]; allergy: string; note: string }) => void;
+  onSave: (patch: { customer: Order["customer"]; allergy: string; note: string; readyBy?: number | null; guests?: number }) => void;
 }) {
   const o = props.order;
+  const guestsList = usePos((s) => s.guests);
+  const orders = usePos((s) => s.orders);
+  const locale = usePos((s) => s.settings.locale);
+  const now = useNow(60_000);
   const [name, setName] = useState(o?.customer.name ?? "");
   const [phone, setPhone] = useState(o?.customer.phone ?? "");
   const [address, setAddress] = useState(o?.customer.address ?? "");
   const [allergy, setAllergy] = useState(o?.allergy ?? "");
   const [note, setNote] = useState(o?.note ?? "");
+  const [readyBy, setReadyBy] = useState<number | null>(o?.readyBy ?? null);
+  const [picked, setPicked] = useState<Guest | null>(guestsList.find((g) => g.id === o?.guestId) ?? null);
+  const takeaway = props.type !== "dine-in";
+
+  const matches = useMemo(() => {
+    if (picked) return [];
+    const digits = phone.replace(/\D/g, "");
+    const n = name.trim().toLowerCase();
+    if (digits.length < 3 && n.length < 2) return [];
+    return guestsList
+      .filter((g) => (digits.length >= 3 && g.phone.replace(/\D/g, "").includes(digits)) || (n.length >= 2 && g.name.toLowerCase().includes(n)))
+      .slice(0, 4);
+  }, [guestsList, phone, name, picked]);
+
+  const visits = (g: Guest) => orders.filter((x) => x.guestId === g.id && x.status === "paid").length;
+
+  function pick(g: Guest) {
+    setPicked(g);
+    setName(g.name);
+    setPhone(g.phone);
+    if (g.allergy && !allergy.toLowerCase().includes(g.allergy.toLowerCase())) setAllergy(allergy ? `${allergy}, ${g.allergy}` : g.allergy);
+  }
 
   function addAllergen(a: string) {
-    const has = allergy.toLowerCase().includes(a);
-    if (has) return;
+    if (allergy.toLowerCase().includes(a)) return;
     setAllergy(allergy.trim() ? `${allergy.trim()}, ${a}` : a.charAt(0).toUpperCase() + a.slice(1));
   }
+
+  const timeValue = readyBy ? new Date(readyBy).toTimeString().slice(0, 5) : "";
 
   return (
     <Modal title="Order details" onClose={props.onClose}>
       <div className="form" style={{ gridTemplateColumns: "1fr 1fr" }}>
-        <Field label="Name">
-          <input className="input" autoFocus value={name} onChange={(e) => setName(e.target.value)} />
-        </Field>
         <Field label="Phone">
-          <input className="input" inputMode="tel" value={phone} onChange={(e) => setPhone(e.target.value)} />
+          <input className="input" inputMode="tel" autoFocus value={phone} onChange={(e) => { setPhone(e.target.value); setPicked(null); }} placeholder="Finds regulars" />
         </Field>
+        <Field label="Name">
+          <input className="input" value={name} onChange={(e) => { setName(e.target.value); setPicked(null); }} />
+        </Field>
+        {matches.length > 0 && (
+          <div className="suggest full">
+            {matches.map((g) => (
+              <button key={g.id} type="button" onClick={() => pick(g)}>
+                <span>
+                  <span className="strong">{g.name || "No name"}</span> <span className="mute">{g.phone}</span>
+                </span>
+                <span className="mute small">{plural(visits(g), "visit")}</span>
+              </button>
+            ))}
+          </div>
+        )}
+        {picked && (
+          <div className="note full">
+            <span className="strong" style={{ color: "var(--fg)" }}>{picked.name}</span> · {plural(visits(picked), "visit")}
+            {picked.allergy ? ` · allergy: ${picked.allergy}` : ""}
+            {picked.note ? ` · ${picked.note}` : ""}
+          </div>
+        )}
         {props.type === "delivery" && (
           <Field label="Delivery address" className="full">
             <input className="input" value={address} onChange={(e) => setAddress(e.target.value)} />
           </Field>
+        )}
+        {takeaway && (
+          <div className="col full">
+            <span className="label">Ready by</span>
+            <div className="row wrap">
+              <button type="button" className={`choice${readyBy == null ? " on" : ""}`} onClick={() => setReadyBy(null)}>
+                As soon as possible
+              </button>
+              {[15, 30, 45, 60].map((m) => {
+                const at = Math.ceil((now + m * 60_000) / 300_000) * 300_000;
+                return (
+                  <button key={m} type="button" className={`choice${readyBy === at ? " on" : ""}`} onClick={() => setReadyBy(at)}>
+                    {clock(at, locale)}
+                  </button>
+                );
+              })}
+              <input
+                className="input"
+                type="time"
+                style={{ width: 120 }}
+                value={timeValue}
+                onChange={(e) => {
+                  const [h, mi] = e.target.value.split(":").map(Number);
+                  if (Number.isNaN(h) || Number.isNaN(mi)) return setReadyBy(null);
+                  const d = new Date();
+                  d.setHours(h, mi, 0, 0);
+                  setReadyBy(d.getTime());
+                }}
+              />
+            </div>
+          </div>
         )}
         <Field label="Allergies" className="full" hint="Shown in bold on every kitchen ticket. Items that contain it are flagged.">
           <input className="input" value={allergy} onChange={(e) => setAllergy(e.target.value)} placeholder="None" />
@@ -670,7 +949,14 @@ function DetailsModal(props: {
       </div>
       <button
         className="btn primary lg"
-        onClick={() => props.onSave({ customer: { name: name.trim(), phone: phone.trim(), address: address.trim() }, allergy: allergy.trim(), note: note.trim() })}
+        onClick={() =>
+          props.onSave({
+            customer: { name: name.trim(), phone: phone.trim(), address: address.trim() },
+            allergy: allergy.trim(),
+            note: note.trim(),
+            ...(takeaway ? { readyBy } : {}),
+          })
+        }
       >
         Save
       </button>
@@ -684,11 +970,7 @@ function DiscountModal({ order, me, onClose }: { order: Order; me: Staff; onClos
   const currency = order.pricing.currency;
   const [kind, setKind] = useState<"percent" | "amount">(order.discount?.kind ?? "percent");
   const [value, setValue] = useState(
-    order.discount
-      ? order.discount.kind === "percent"
-        ? String(order.discount.value)
-        : toMajorInput(order.discount.value, currency)
-      : "10",
+    order.discount ? (order.discount.kind === "percent" ? String(order.discount.value) : toMajorInput(order.discount.value, currency)) : "10",
   );
   const [reason, setReason] = useState(order.discount?.reason ?? "Regular guest");
   const subtotal = computeTotals(order).subtotal;
@@ -700,13 +982,7 @@ function DiscountModal({ order, me, onClose }: { order: Order; me: Staff; onClos
   async function apply() {
     const ok = await approve({ title: "Approve discount", detail: `${fmtM(minor)} off`, reasons: [], needManager, me });
     if (!ok) return;
-    usePos.getState().setDiscount(order.id, {
-      kind,
-      value: kind === "percent" ? n : minor,
-      reason,
-      by: me.id,
-      approvedBy: needManager ? ok.approvedBy : null,
-    });
+    usePos.getState().setDiscount(order.id, { kind, value: kind === "percent" ? n : minor, reason, by: me.id, approvedBy: needManager ? ok.approvedBy : null });
     onClose();
   }
 
@@ -737,7 +1013,7 @@ function DiscountModal({ order, me, onClose }: { order: Order; me: Staff; onClos
         </div>
       </div>
       <button className="btn primary lg" disabled={minor <= 0 || minor > subtotal} onClick={() => void apply()}>
-        Apply {fmtM(minor)} off{needManager ? " · manager" : ""}
+        Take {fmtM(minor)} off{needManager ? " · manager" : ""}
       </button>
     </Modal>
   );
@@ -761,7 +1037,7 @@ function OpenList({ orders, onPick }: { orders: Order[]; onPick: (id: string) =>
           >
             <span>
               <span className="strong">{orderLabel(o, tables)}</span>
-              <span className="mute small"> · #{o.number} · {elapsedMin(o.createdAt, now)}m</span>
+              <span className="mute small"> · #{o.number} · {elapsedMin(o.createdAt, now)} min</span>
             </span>
             <span className="num">{money(t.balance, { currency: o.pricing.currency, locale: o.pricing.locale })}</span>
           </button>

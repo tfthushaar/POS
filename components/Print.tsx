@@ -4,10 +4,10 @@ import { useEffect, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { create } from "zustand";
 import { amount, money } from "@/lib/money";
-import { clock, orderLabel, TYPE_LABEL } from "@/lib/orders";
+import { clock, orderLabel, plural, TYPE_LABEL } from "@/lib/orders";
 import { usePos } from "@/lib/store";
 import { computeTotals, lineGross, splitTax } from "@/lib/totals";
-import type { Order, Ticket } from "@/lib/types";
+import { COURSES, type Order, type Ticket } from "@/lib/types";
 
 const usePrint = create<{ node: ReactNode; seq: number }>(() => ({ node: null, seq: 0 }));
 
@@ -60,7 +60,7 @@ export function Receipt({ order }: { order: Order }) {
         <span>{paid ? "Receipt" : order.status === "void" ? "Void" : "Bill"}</span>
         <span>#{order.number}</span>
       </div>
-      <div>{orderLabel(order, tables)}{order.guests > 1 ? ` · ${order.guests} guests` : ""}</div>
+      <div>{orderLabel(order, tables)}{order.guests > 1 ? ` · ${plural(order.guests, "guest")}` : ""}</div>
       <div>
         {when.toLocaleDateString(p.locale)} {clock(when.getTime(), p.locale)}
         {server ? ` · ${server}` : ""}
@@ -188,6 +188,12 @@ export function KitchenSlip({ ticket }: { ticket: Ticket }) {
         <span>{ticket.station}{ticket.round > 1 ? ` · round ${ticket.round}` : ""}</span>
         <span>{clock(ticket.createdAt, locale)}</span>
       </div>
+      {(ticket.course > 0 || ticket.readyBy != null) && (
+        <div className="r b">
+          <span>{ticket.course > 0 ? COURSES[ticket.course] : ""}</span>
+          <span>{ticket.readyBy != null ? `For ${clock(ticket.readyBy, locale)}` : ""}</span>
+        </div>
+      )}
       {ticket.allergy && <div className="box-inv">ALLERGY: {ticket.allergy}</div>}
       <hr />
       {ticket.items.map((i) => (

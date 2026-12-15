@@ -1,10 +1,13 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
-import { money, toMinor } from "@/lib/money";
-import { clock } from "@/lib/orders";
-import { dayReport, type DayReport } from "@/lib/report";
-import { useMe } from "@/lib/session";
+import { downloadCsv } from "@/lib/csv";
+import { currencyExponent, money, toMinor } from "@/lib/money";
+import { clock, orderLabel } from "@/lib/orders";
+import { dayReport, dayShifts, type DayReport } from "@/lib/report";
+import { useMe, useNow, useSession } from "@/lib/session";
+import { computeTotals, lineGross, lineUnit } from "@/lib/totals";
 import { usePos } from "@/lib/store";
 import type { Day, PayMethod, Settings } from "@/lib/types";
 import { approve } from "./Approval";
@@ -28,11 +31,56 @@ function DayView({ day, days, onPick }: { day: Day; days: Day[]; onPick: (id: st
   const staff = usePos((s) => s.staff);
   const categories = usePos((s) => s.categories);
   const settings = usePos((s) => s.settings);
+  const shifts = usePos((s) => s.shifts);
+  const tables = usePos((s) => s.tables);
   const me = useMe()!;
   const fmt = useFmt();
   const m = (n: number) => money(n, fmt);
+  const now = useNow(60_000);
   const r = useMemo(() => dayReport(day, orders, staff, categories), [day, orders, staff, categories]);
-  const [modal, setModal] = useState<null | "cash" | "close">(null);
+  const hours = useMemo(() => dayShifts(day, shifts, staff, now), [day, shifts, staff, now]);
+  const labour = hours.reduce((s, h) => s + h.cost, 0);
+  const [modal, setModal] = useState<null | "cash" | "close" | "export">(null);
+
+  function exportOrders() {
+    const rows: (string | number)[][] = [["Order", "Opened", "Closed", "Status", "Type", "Where", "Server", "Item", "Options", "Qty", "Unit price", "Line total", "Void or free", "Order total", "Payment"]];
+    const dp = currencyExponent(settings.currency);
+    const exp = 10 ** dp;
+    for (const o of orders.filter((x) => x.dayId === day.id && x.lines.length)) {
+      const t = computeTotals(o);
+      const pay = [...new Set(o.payments.map((p) => METHOD[p.method]))].join(" + ");
+      for (const l of o.lines) {
+        rows.push([
+          o.number,
+          new Date(o.createdAt).toLocaleString(settings.locale),
+          o.closedAt ? new Date(o.closedAt).toLocaleString(settings.locale) : "",
+          o.status,
+          o.type,
+          orderLabel(o, tables),
+          staff.find((s) => s.id === o.staffId)?.name ?? "",
+          l.name,
+          l.mods.map((x) => x.name).join("; "),
+          l.qty,
+          (lineUnit(l) / exp).toFixed(dp),
+          (lineGross(l) / exp).toFixed(dp),
+          l.voided ? `void: ${l.voided.reason}` : l.comp ? `free: ${l.comp.reason}` : "",
+          (t.total / exp).toFixed(dp),
+          pay,
+        ]);
+      }
+    }
+    downloadCsv(`orders-day-${day.number}.csv`, rows);
+  }
+
+  function exportHours() {
+    const dp = currencyExponent(settings.currency);
+    const exp = 10 ** dp;
+    const rows: (string | number)[][] = [["Name", "Clocked in", "Clocked out", "Hours", "Cost"]];
+    for (const h of hours) {
+      rows.push([h.name, new Date(h.start).toLocaleString(settings.locale), h.end ? new Date(h.end).toLocaleString(settings.locale) : "still in", h.hours.toFixed(2), (h.cost / exp).toFixed(dp)]);
+    }
+    downloadCsv(`hours-day-${day.number}.csv`, rows);
+  }
   const live = !day.closedAt;
   const who = (id: string | null) => staff.find((s) => s.id === id)?.name ?? "";
   const maxHour = Math.max(1, ...r.hours.map((h) => h.total));
@@ -59,9 +107,12 @@ function DayView({ day, days, onPick }: { day: Day; days: Day[]; onPick: (id: st
           )}
           {live && (
             <button className="btn" onClick={() => setModal("cash")}>
-              Pay in / out
+              Cash in or out
             </button>
           )}
+          <button className="btn" onClick={() => setModal("export")}>
+            Export
+          </button>
           <button className="btn" onClick={() => printNode(<ReportSlip r={r} day={day} settings={settings} />)}>
             {live ? "Print X report" : "Print Z report"}
           </button>
@@ -79,6 +130,7 @@ function DayView({ day, days, onPick }: { day: Day; days: Day[]; onPick: (id: st
         <Stat label="Average order" value={m(r.orders ? Math.round(r.total / r.orders) : 0)} />
         <Stat label="Guests seated" value={String(r.guests)} />
         <Stat label="Tips and service" value={m(r.tips + r.service)} />
+        {labour > 0 && <Stat label={`Staff cost${r.net > 0 ? ` · ${Math.round((labour / r.net) * 100)}% of sales` : ""}`} value={m(labour)} />}
       </div>
 
       {r.open.length > 0 && live && (
@@ -213,6 +265,33 @@ function DayView({ day, days, onPick }: { day: Day; days: Day[]; onPick: (id: st
           {settings.region === "GB" && (
             <div className="faint small">Tips and service charge are owed to staff in full. Keep these records for 3 years.</div>
           )}
+          <h2 className="h2" style={{ marginTop: 12 }}>Hours</h2>
+          {hours.length === 0 ? (
+            <div className="faint small">Nobody clocked in. Staff clock in from the PIN screen.</div>
+          ) : (
+            <table className="data">
+              <thead>
+                <tr>
+                  <th>Name</th>
+                  <th>In</th>
+                  <th>Out</th>
+                  <th className="right">Hours</th>
+                  <th className="right">Cost</th>
+                </tr>
+              </thead>
+              <tbody>
+                {hours.map((h, i) => (
+                  <tr key={i}>
+                    <td>{h.name}</td>
+                    <td className="num mute">{clock(h.start, settings.locale)}</td>
+                    <td className="num mute">{h.end ? clock(h.end, settings.locale) : "still in"}</td>
+                    <td className="right num">{h.hours.toFixed(1)}</td>
+                    <td className="right num">{h.cost ? m(h.cost) : "-"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
         </section>
 
         <section className="section" style={{ gridColumn: "1 / -1" }}>
@@ -253,6 +332,16 @@ function DayView({ day, days, onPick }: { day: Day; days: Day[]; onPick: (id: st
       </div>
 
       {modal === "cash" && <CashMoveModal onClose={() => setModal(null)} />}
+      {modal === "export" && (
+        <Modal title="Export" sub="CSV files open in Excel, Numbers and Google Sheets" onClose={() => setModal(null)}>
+          <button className="btn lg" onClick={() => { exportOrders(); setModal(null); }}>
+            Orders and items
+          </button>
+          <button className="btn lg" onClick={() => { exportHours(); setModal(null); }}>
+            Staff hours
+          </button>
+        </Modal>
+      )}
       {modal === "close" && (
         <CloseDayModal
           r={r}
@@ -321,6 +410,7 @@ function CashMoveModal({ onClose }: { onClose: () => void }) {
 function CloseDayModal({ r, onClose, onConfirm }: { r: DayReport; onClose: () => void; onConfirm: (counted: number) => void }) {
   const fmt = useFmt();
   const tables = usePos((s) => s.tables);
+  const router = useRouter();
   const [value, setValue] = useState("");
   const [shown, setShown] = useState(false);
   const counted = toMinor(value, fmt.currency);
@@ -329,13 +419,21 @@ function CloseDayModal({ r, onClose, onConfirm }: { r: DayReport; onClose: () =>
   if (r.open.length > 0) {
     return (
       <Modal title="Settle open orders first" onClose={onClose}>
-        <div className="mute">These orders are still open. Take payment or void them before closing the day.</div>
-        <div className="kv">
+        <div className="mute">These orders are still open. Take payment or void them before closing the day. Tap one to open it.</div>
+        <div className="col" style={{ gap: 6 }}>
           {r.open.map((o) => (
-            <div key={o.id}>
-              <span>#{o.number} · {o.tableId ? `Table ${tables.find((t) => t.id === o.tableId)?.name}` : o.type}</span>
-              <span className="mute">open</span>
-            </div>
+            <button
+              key={o.id}
+              className="btn"
+              style={{ justifyContent: "space-between" }}
+              onClick={() => {
+                useSession.getState().setOrder(o.id);
+                router.push("/order");
+              }}
+            >
+              <span>#{o.number} · {orderLabel(o, tables)}</span>
+              <span className="num">{m(computeTotals(o).balance)}</span>
+            </button>
           ))}
         </div>
       </Modal>

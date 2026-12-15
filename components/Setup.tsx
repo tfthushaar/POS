@@ -3,11 +3,11 @@
 import { useEffect, useState } from "react";
 import { useDevice } from "@/lib/device";
 import { currencyExponent, money, toMajorInput, toMinor } from "@/lib/money";
-import { uid } from "@/lib/orders";
+import { plural, soldOut, uid } from "@/lib/orders";
 import { regionByCode, REGIONS } from "@/lib/regions";
 import { useMe } from "@/lib/session";
 import { usePos } from "@/lib/store";
-import { ALLERGENS, type Allergen, type Category, type Item, type ModifierGroup, type PayMethod, type Role, type Settings } from "@/lib/types";
+import { ALLERGENS, COURSES, type Allergen, type Category, type Item, type ModifierGroup, type PayMethod, type Role, type Settings } from "@/lib/types";
 import { approve } from "./Approval";
 import MenuImport from "./MenuImport";
 import { Check, Field, Modal, Seg, toast, useFmt } from "./ui";
@@ -228,6 +228,9 @@ function Business() {
               if (list.length) update({ stations: list });
             }} />
           </Field>
+          <Check on={s.coursing} onChange={(v) => update({ coursing: v })}>
+            Hold later courses until staff start them
+          </Check>
           <Field label="Ticket is late after (minutes)">
             <Text num value={String(s.prepTargetMin)} onSave={(v) => update({ prepTargetMin: numOrNull(v) ?? s.prepTargetMin })} />
           </Field>
@@ -252,7 +255,7 @@ function Menu() {
   const [importing, setImporting] = useState(false);
 
   function newItem(categoryId: string): Item {
-    return { id: uid(), name: "", price: 0, categoryId, available: true, allergens: [], modifierGroupIds: [] };
+    return { id: uid(), name: "", price: 0, categoryId, available: true, stock: null, allergens: [], modifierGroupIds: [] };
   }
 
   return (
@@ -263,7 +266,7 @@ function Menu() {
           <button className="btn" onClick={() => setImporting(true)}>
             Import a menu
           </button>
-          <button className="btn" onClick={() => setEditCat({ id: uid(), name: "", station: act.settings.stations[0], taxRate: null, takeawayTaxRate: null })}>
+          <button className="btn" onClick={() => setEditCat({ id: uid(), name: "", station: act.settings.stations[0], course: 0, taxRate: null, takeawayTaxRate: null })}>
             Add category
           </button>
           <button className="btn primary" disabled={!categories.length} onClick={() => setEditItem(newItem(categories[0].id))}>
@@ -280,6 +283,7 @@ function Menu() {
               <div className="row">
                 <h2 className="h2">{c.name}</h2>
                 <span className="tag">{c.station}</span>
+                {act.settings.coursing && c.course > 0 && <span className="tag">{COURSES[c.course]}</span>}
                 {(c.taxRate != null || c.takeawayTaxRate != null) && (
                   <span className="tag">
                     {act.settings.taxLabel} {c.taxRate ?? act.settings.taxRate}% / {c.takeawayTaxRate ?? c.taxRate ?? act.settings.takeawayTaxRate ?? act.settings.taxRate}% away
@@ -295,13 +299,13 @@ function Menu() {
               <tbody>
                 {list.map((i) => (
                   <tr key={i.id}>
-                    <td style={{ width: "34%" }} className={i.available ? "" : "faint"}>{i.name}</td>
+                    <td style={{ width: "34%" }} className={soldOut(i) ? "faint" : ""}>{i.name}</td>
                     <td className="num right" style={{ width: 90 }}>{money(i.price, fmt)}</td>
                     <td className="mute small">{i.allergens.join(", ")}</td>
                     <td className="mute small">{i.modifierGroupIds.map((g) => groups.find((x) => x.id === g)?.name).filter(Boolean).join(", ")}</td>
                     <td style={{ width: 120 }}>
-                      <Check on={i.available} onChange={() => act.toggleAvailable(i.id)}>
-                        {i.available ? "On sale" : "Sold out"}
+                      <Check on={!soldOut(i)} onChange={() => act.toggleAvailable(i.id)}>
+                        {soldOut(i) ? "Sold out" : i.stock != null ? `${i.stock} left` : "On sale"}
                       </Check>
                     </td>
                     <td style={{ width: 60 }} className="right">
@@ -362,6 +366,8 @@ function ItemEditor({ item, onClose }: { item: Item; onClose: () => void }) {
   const [draft, setDraft] = useState<Item>(item);
   const [price, setPrice] = useState(item.price ? toMajorInput(item.price, fmt.currency) : "");
   const priceMinor = toMinor(price, fmt.currency);
+  const [stock, setStock] = useState(item.stock == null ? "" : String(item.stock));
+  const stockValue = stock.trim() === "" ? null : /^\d+$/.test(stock.trim()) ? Number(stock.trim()) : NaN;
 
   function toggleAllergen(a: Allergen) {
     setDraft({ ...draft, allergens: draft.allergens.includes(a) ? draft.allergens.filter((x) => x !== a) : [...draft.allergens, a] });
@@ -376,12 +382,15 @@ function ItemEditor({ item, onClose }: { item: Item; onClose: () => void }) {
         <Field label="Price">
           <input className="input num" inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)} />
         </Field>
-        <Field label="Category" className="full">
+        <Field label="Category">
           <select className="select" value={draft.categoryId} onChange={(e) => setDraft({ ...draft, categoryId: e.target.value })}>
             {categories.map((c) => (
               <option key={c.id} value={c.id}>{c.name}</option>
             ))}
           </select>
+        </Field>
+        <Field label="Portions left" hint="Empty if you do not count it">
+          <input className="input num" inputMode="numeric" value={stock} onChange={(e) => setStock(e.target.value)} />
         </Field>
       </div>
       <div className="col">
@@ -427,9 +436,9 @@ function ItemEditor({ item, onClose }: { item: Item; onClose: () => void }) {
         )}
         <button
           className="btn primary lg grow"
-          disabled={!draft.name.trim() || priceMinor == null || priceMinor < 0}
+          disabled={!draft.name.trim() || priceMinor == null || priceMinor < 0 || Number.isNaN(stockValue)}
           onClick={() => {
-            usePos.getState().saveItem({ ...draft, name: draft.name.trim(), price: priceMinor! });
+            usePos.getState().saveItem({ ...draft, name: draft.name.trim(), price: priceMinor!, stock: stockValue });
             onClose();
           }}
         >
@@ -448,6 +457,7 @@ function CategoryEditor({ cat, onClose }: { cat: Category; onClose: () => void }
   const me = useMe()!;
   const [name, setName] = useState(cat.name);
   const [station, setStation] = useState(cat.station);
+  const [course, setCourse] = useState(cat.course);
   const [dine, setDine] = useState(cat.taxRate == null ? "" : String(cat.taxRate));
   const [away, setAway] = useState(cat.takeawayTaxRate == null ? "" : String(cat.takeawayTaxRate));
 
@@ -458,6 +468,9 @@ function CategoryEditor({ cat, onClose }: { cat: Category; onClose: () => void }
       </Field>
       <Field label="Sends to">
         <Seg block value={station} onChange={setStation} options={stations.map((s) => ({ value: s, label: s }))} />
+      </Field>
+      <Field label="Course" hint={settings.coursing ? "Later courses wait until staff start them." : "Used when coursing is on in Business and tax."}>
+        <Seg<number> block value={course} onChange={setCourse} options={COURSES.map((c, i) => ({ value: i, label: c }))} />
       </Field>
       <div className="form" style={{ gridTemplateColumns: "1fr 1fr" }}>
         <Field label={`${settings.taxLabel} eat in (%)`} hint={`Empty uses ${settings.taxRate}%`}>
@@ -473,7 +486,7 @@ function CategoryEditor({ cat, onClose }: { cat: Category; onClose: () => void }
             className="btn"
             onClick={async () => {
               if (count > 0) {
-                const ok = await approve({ title: `Delete ${cat.name}?`, detail: `Its ${count} items are deleted too.`, reasons: [], needManager: false, confirm: true, okLabel: "Delete", me });
+                const ok = await approve({ title: `Delete ${cat.name}?`, detail: `Its ${plural(count, "item")} ${count === 1 ? "is" : "are"} deleted too.`, reasons: [], needManager: false, confirm: true, okLabel: "Delete", me });
                 if (!ok) return;
               }
               usePos.getState().deleteCategory(cat.id);
@@ -487,7 +500,7 @@ function CategoryEditor({ cat, onClose }: { cat: Category; onClose: () => void }
           className="btn primary lg grow"
           disabled={!name.trim()}
           onClick={() => {
-            usePos.getState().saveCategory({ id: cat.id, name: name.trim(), station, taxRate: numOrNull(dine), takeawayTaxRate: numOrNull(away) });
+            usePos.getState().saveCategory({ id: cat.id, name: name.trim(), station, course, taxRate: numOrNull(dine), takeawayTaxRate: numOrNull(away) });
             onClose();
           }}
         >
@@ -597,6 +610,7 @@ function TablesSetup() {
 
 function StaffSetup() {
   const staff = usePos((s) => s.staff);
+  const fmt = useFmt();
   const act = usePos.getState();
   const managers = staff.filter((s) => s.role === "manager").length;
   return (
@@ -609,18 +623,20 @@ function StaffSetup() {
             let pin = "";
             do pin = String(Math.floor(1000 + Math.random() * 9000));
             while (staff.some((s) => s.pin === pin));
-            act.saveStaff({ id: uid(), name: "New", pin, role: "server" });
+            act.saveStaff({ id: uid(), name: "New", pin, role: "server", rate: 0 });
           }}
         >
           Add person
         </button>
       </div>
-      <table className="data" style={{ maxWidth: 720 }}>
+      <div className="scroll-x">
+      <table className="data" style={{ maxWidth: 860 }}>
         <thead>
           <tr>
             <th>Name</th>
             <th>Role</th>
             <th>PIN</th>
+            <th className="right">Pay per hour</th>
             <th />
           </tr>
         </thead>
@@ -650,6 +666,18 @@ function StaffSetup() {
                   }}
                 />
               </td>
+              <td style={{ width: 130 }}>
+                <Text
+                  num
+                  value={s.rate ? toMajorInput(s.rate, fmt.currency) : ""}
+                  placeholder="Not set"
+                  onSave={(v) => {
+                    const rate = v.trim() ? toMinor(v, fmt.currency) : 0;
+                    if (rate == null || rate < 0) return toast("Enter an amount, like 12.50");
+                    act.saveStaff({ ...s, rate });
+                  }}
+                />
+              </td>
               <td className="right" style={{ width: 90 }}>
                 <button className="btn ghost sm" disabled={s.role === "manager" && managers === 1} onClick={() => act.deleteStaff(s.id)}>
                   Delete
@@ -659,6 +687,8 @@ function StaffSetup() {
           ))}
         </tbody>
       </table>
+      </div>
+      <span className="mute small">Staff clock in and out from the lock screen. Pay per hour is only used for the staff cost in Reports.</span>
     </>
   );
 }
@@ -666,12 +696,14 @@ function StaffSetup() {
 function DeviceSetup() {
   const theme = useDevice((s) => s.theme);
   const setTheme = useDevice((s) => s.setTheme);
+  const autoLock = useDevice((s) => s.autoLockMin);
+  const setAutoLock = useDevice((s) => s.setAutoLock);
   const me = useMe()!;
 
   function exportData() {
     const s = usePos.getState();
     const data = JSON.stringify(
-      { settings: s.settings, categories: s.categories, items: s.items, modifierGroups: s.modifierGroups, tables: s.tables, staff: s.staff, orders: s.orders, days: s.days },
+      { settings: s.settings, categories: s.categories, items: s.items, modifierGroups: s.modifierGroups, tables: s.tables, staff: s.staff, orders: s.orders, days: s.days, shifts: s.shifts, guests: s.guests, bookings: s.bookings },
       null,
       2,
     );
@@ -694,6 +726,15 @@ function DeviceSetup() {
           </a>
         </div>
         <span className="mute small">Windows on this device stay in step. Syncing separate devices needs the server version.</span>
+      </div>
+      <div className="group">
+        <h2 className="h2">Lock when idle</h2>
+        <Seg<number>
+          value={autoLock}
+          onChange={setAutoLock}
+          options={[{ value: 0, label: "Never" }, ...[1, 2, 5, 10].map((n) => ({ value: n, label: `${n} min` }))]}
+        />
+        <span className="mute small">On a shared till, the next person signs in with their own PIN. The kitchen screen never locks.</span>
       </div>
       <div className="group">
         <h2 className="h2">Data</h2>
