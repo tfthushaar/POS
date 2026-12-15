@@ -27,11 +27,14 @@ export interface Region {
   /** Tax overrides by kitchen station, e.g. drinks at the standard rate where food is reduced. */
   stationRates?: Record<string, [number, number]>;
   notes: string[];
+  /** The receipt message a new restaurant starts with. */
+  footer: string;
 }
 
 export const REGIONS: Region[] = [
   {
     code: "GB",
+    footer: "Thank you. Service charge is optional and goes to the team in full.",
     name: "United Kingdom",
     settings: {
       currency: "GBP",
@@ -61,6 +64,7 @@ export const REGIONS: Region[] = [
   },
   {
     code: "IN",
+    footer: "Thank you for your visit.",
     name: "India",
     settings: {
       currency: "INR",
@@ -92,6 +96,7 @@ export const REGIONS: Region[] = [
   },
   {
     code: "US",
+    footer: "Thank you for dining with us.",
     name: "United States",
     settings: {
       currency: "USD",
@@ -118,6 +123,7 @@ export const REGIONS: Region[] = [
   },
   {
     code: "DE",
+    footer: "Thank you for your visit.",
     name: "Germany",
     settings: {
       currency: "EUR",
@@ -145,6 +151,7 @@ export const REGIONS: Region[] = [
   },
   {
     code: "AE",
+    footer: "Thank you for your visit.",
     name: "United Arab Emirates",
     settings: {
       currency: "AED",
@@ -168,6 +175,7 @@ export const REGIONS: Region[] = [
   },
   {
     code: "SG",
+    footer: "Thank you for your visit.",
     name: "Singapore",
     settings: {
       currency: "SGD",
@@ -193,6 +201,7 @@ export const REGIONS: Region[] = [
   },
   {
     code: "JP",
+    footer: "Thank you for your visit.",
     name: "Japan",
     settings: {
       currency: "JPY",
@@ -220,6 +229,7 @@ export const REGIONS: Region[] = [
   },
   {
     code: "AU",
+    footer: "Thank you for your visit.",
     name: "Australia",
     settings: {
       currency: "AUD",

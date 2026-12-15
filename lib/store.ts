@@ -87,7 +87,8 @@ interface Actions {
   markBillPrinted(orderId: string): void;
   addPayment(orderId: string, p: Omit<Payment, "id" | "at">): void;
   voidOrder(orderId: string, audit: Audit): void;
-  refund(orderId: string, r: Omit<Refund, "id" | "at">): void;
+  /** Money back on a paid order. Needs an open day, because the refund belongs to the day it is given. */
+  refund(orderId: string, r: Omit<Refund, "id" | "at" | "dayId">): boolean;
 
   toggleTicketItem(ticketId: string, lineId: string): void;
   setTicketStatus(ticketId: string, status: "new" | "ready" | "served"): void;
@@ -595,14 +596,18 @@ export const usePos = create<PosState>()(
       },
 
       refund(orderId, r) {
+        let ok = false;
         set((s) => {
           const o = findOrder(s, orderId);
-          if (!o || o.status !== "paid") return;
+          if (!o || o.status !== "paid" || !s.currentDayId) return;
           const t = computeTotals(o);
           const room = t.paid + t.tip - t.refunded;
           const amount = Math.max(0, Math.min(r.amount, room));
-          if (amount > 0) o.refunds.push({ ...r, amount, id: uid(), at: now() });
+          if (amount <= 0) return;
+          o.refunds.push({ ...r, amount, id: uid(), at: now(), dayId: s.currentDayId });
+          ok = true;
         });
+        return ok;
       },
 
       toggleTicketItem(ticketId, lineId) {
@@ -851,6 +856,13 @@ export const usePos = create<PosState>()(
             return;
           }
           const from = s.settings.currency;
+          const before = regionByCode(s.settings.region);
+          if (s.settings.region !== code) {
+            // A tax number belongs to one country, so it never carries over to another.
+            s.settings.taxId = "";
+            // The receipt message follows the country too, unless someone has written their own.
+            if (!s.settings.receiptFooter.trim() || s.settings.receiptFooter === before?.footer) s.settings.receiptFooter = r.footer;
+          }
           Object.assign(s.settings, r.settings, { region: code });
           rescaleMoney(s, from, r.settings.currency);
           for (const c of s.categories) {

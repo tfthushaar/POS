@@ -30,7 +30,7 @@ export function defaultSettings(): Settings {
     region: "GB",
     ...uk.settings,
     upiId: "",
-    receiptFooter: "Thank you. Service charge is optional and goes to the team in full.",
+    receiptFooter: uk.footer,
     stations: ["Kitchen", "Bar"],
     discountApprovalOver: 10,
     prepTargetMin: 15,

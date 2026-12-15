@@ -97,6 +97,20 @@ export function dayReport(day: Day, all: Order[], staff: Staff[], categories: Ca
   const hours = new Map<number, { total: number; orders: number }>();
   const people = new Map<string, { orders: number; sales: number; tips: number; service: number }>();
 
+  // Refunds count on the day the money went back, whichever day the order was from.
+  for (const o of all) {
+    for (const f of o.refunds) {
+      if ((f.dayId ?? o.dayId) !== day.id) continue;
+      r.refunds += f.amount;
+      const m = methods.get(f.method) ?? { count: 0, amount: 0, refunds: 0 };
+      m.refunds += f.amount;
+      methods.set(f.method, m);
+      if (f.method === "cash") r.cash.refunds += f.amount;
+      const from = o.dayId === day.id ? "" : `, from ${new Date(o.createdAt).toLocaleDateString(undefined, { day: "numeric", month: "short" })}`;
+      r.exceptions.push({ kind: "Refund", at: f.at, orderNumber: o.number, what: `Order #${o.number}${from}`, amount: f.amount, reason: f.reason, by: name(f.by), approvedBy: name(f.approvedBy) });
+    }
+  }
+
   for (const o of paid) {
     const t = computeTotals(o);
     r.guests += o.type === "dine-in" ? o.guests : 0;
@@ -115,14 +129,6 @@ export function dayReport(day: Day, all: Order[], staff: Staff[], categories: Ca
       m.amount += p.amount + p.tip;
       methods.set(p.method, m);
       if (p.method === "cash") r.cash.sales += p.amount + p.tip;
-    }
-    for (const f of o.refunds) {
-      r.refunds += f.amount;
-      const m = methods.get(f.method) ?? { count: 0, amount: 0, refunds: 0 };
-      m.refunds += f.amount;
-      methods.set(f.method, m);
-      if (f.method === "cash") r.cash.refunds += f.amount;
-      r.exceptions.push({ kind: "Refund", at: f.at, orderNumber: o.number, what: `Order #${o.number}`, amount: f.amount, reason: f.reason, by: name(f.by), approvedBy: name(f.approvedBy) });
     }
 
     for (const l of o.lines) {

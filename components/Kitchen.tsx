@@ -164,7 +164,8 @@ function TicketCard(props: {
   onPrint: () => void;
 }) {
   const { t, now } = props;
-  const age = t.status === "new" ? now - t.createdAt : (t.readyAt ?? now) - t.createdAt;
+  // Cooking: time since it came in. Ready: time it has been waiting to go out, which is what the pass needs.
+  const age = t.status === "ready" ? now - (t.readyAt ?? now) : now - t.createdAt;
   const allVoid = t.items.every((i) => i.voided);
   const clash = useTicketClashes(t);
   return (
@@ -179,7 +180,7 @@ function TicketCard(props: {
           {t.readyBy && <div className="kt-due">For {clock(t.readyBy, props.locale)}</div>}
         </div>
         <div className="num strong" style={{ fontSize: 18 }}>
-          {t.status === "held" ? "Waiting" : t.status === "new" ? mmss(age) : `in ${mmss(age)}`}
+          {t.status === "held" ? "Waiting" : t.status === "new" ? mmss(age) : `Ready ${mmss(age)}`}
         </div>
       </header>
       {t.allergy && <div className="kt-allergy">ALLERGY: {t.allergy}</div>}
@@ -188,14 +189,14 @@ function TicketCard(props: {
           <button
             key={i.lineId}
             type="button"
-            className={`kt-item${i.done || i.voided ? " done" : ""}`}
+            className={`kt-item${(t.status === "new" && i.done) || i.voided ? " done" : ""}`}
             onClick={() => !i.voided && props.onItem(i.lineId)}
             disabled={t.status !== "new"}
             style={{ cursor: t.status === "new" ? "pointer" : "default", color: "inherit" }}
           >
             <span className="num strong">{i.qty}</span>
             <span>
-              <span className={i.done || i.voided ? "faint" : ""}>{i.voided ? `VOID ${i.name}` : i.name}</span>
+              <span className={(t.status === "new" && i.done) || i.voided ? "faint" : ""}>{i.voided ? `VOID ${i.name}` : i.name}</span>
               {i.mods.length > 0 && <span className="sub" style={{ display: "block" }}>{i.mods.join(", ")}</span>}
               {i.note && <span className="sub" style={{ display: "block", color: "var(--fg)" }}>Note: {i.note}</span>}
               {!i.voided && clash.has(i.lineId) && <span className="kt-clash">Contains {clash.get(i.lineId)!.join(", ")}</span>}

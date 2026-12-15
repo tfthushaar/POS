@@ -207,6 +207,7 @@ export interface Refund {
   by: string;
   approvedBy: string | null;
   at: number;
+  dayId?: string; // the trading day the money went back, which may be later than the order's day
 }
 
 export interface Customer {

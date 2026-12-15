@@ -199,6 +199,12 @@ function Bookings({ now }: { now: number }) {
     return { id: uid(), name: "", phone: "", size: 2, at, quoteMin: kind === "waiting" ? 15 : null, tableId: null, note: "", status: kind, orderId: null, createdAt: Date.now() };
   }
 
+  // Every way of seating a booking passes through here, so none can skip the open-day check.
+  function startSeating(b: Booking) {
+    if (day) setSeating(b);
+    else toast("Start the day on the Order screen first");
+  }
+
   const dayLabel = date === today ? "Today" : date === today + 86400_000 ? "Tomorrow" : new Date(date).toLocaleDateString(locale, { weekday: "long", day: "numeric", month: "short" });
 
   return (
@@ -243,7 +249,7 @@ function Bookings({ now }: { now: number }) {
                     <span className="strong">{b.name || "Walk-in"}</span> <span className="mute">· {plural(b.size, "guest")}{b.quoteMin ? ` · quoted ${b.quoteMin} min` : ""}{b.phone ? ` · ${b.phone}` : ""}</span>
                     {b.quoteMin && waited > b.quoteMin && <span className="tag inv" style={{ marginLeft: 8 }}>over quote</span>}
                   </span>
-                  <button className="btn primary sm" onClick={(e) => { e.stopPropagation(); if (day) setSeating(b); else toast("Start the day on the Order screen first"); }}>
+                  <button className="btn primary sm" onClick={(e) => { e.stopPropagation(); startSeating(b); }}>
                     Seat
                   </button>
                 </div>
@@ -273,7 +279,7 @@ function Bookings({ now }: { now: number }) {
                     <span className="mute"> · {plural(b.size, "guest")}{table ? ` · table ${table.name}` : ""}{b.note ? ` · ${b.note}` : ""}</span>
                   </span>
                   {b.status === "booked" && date === today ? (
-                    <button className="btn sm" onClick={(e) => { e.stopPropagation(); if (day) setSeating(b); else toast("Start the day on the Order screen first"); }}>
+                    <button className="btn sm" onClick={(e) => { e.stopPropagation(); startSeating(b); }}>
                       Seat
                     </button>
                   ) : (
@@ -286,7 +292,7 @@ function Bookings({ now }: { now: number }) {
         )}
       </div>
 
-      {edit && <BookingModal booking={edit} onClose={() => setEdit(null)} onSeat={(b) => { setEdit(null); setSeating(b); }} />}
+      {edit && <BookingModal booking={edit} onClose={() => setEdit(null)} onSeat={(b) => { setEdit(null); startSeating(b); }} />}
       {seating && (
         <PickTable
           booking={seating}
@@ -337,6 +343,10 @@ function BookingModal({ booking, onClose, onSeat }: { booking: Booking; onClose:
   const dateValue = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
   const timeValue = d.toTimeString().slice(0, 5);
   const known = b.phone.trim() ? guests.find((g) => samePhone(g.phone, b.phone)) : undefined;
+  const all = usePos((s) => s.bookings);
+  // Another booking on the same table within two hours either side.
+  const clash = b.tableId && b.status === "booked" ? all.find((x) => x.id !== b.id && x.status === "booked" && x.tableId === b.tableId && Math.abs(x.at - b.at) < 2 * 3600_000) : undefined;
+  const locale = usePos((s) => s.settings.locale);
   const act = usePos.getState();
 
   function setDateTime(date: string, time: string) {
@@ -393,6 +403,11 @@ function BookingModal({ booking, onClose, onSeat }: { booking: Booking; onClose:
             <Field label="Time">
               <input className="input" type="time" step={900} value={timeValue} onChange={(e) => setDateTime(dateValue, e.target.value)} />
             </Field>
+            {clash && (
+              <div className="note full">
+                Table {tables.find((t) => t.id === clash.tableId)?.name} is also booked at {clock(clash.at, locale)} for {clash.name || "a guest"}.
+              </div>
+            )}
             <Field label="Table" className="full" hint="Optional. Shows on the floor plan.">
               <select className="select" value={b.tableId ?? ""} onChange={(e) => setB({ ...b, tableId: e.target.value || null })}>
                 <option value="">Decide on the night</option>

@@ -353,7 +353,13 @@ function OrderDetail({ order, onClose }: { order: Order; onClose: () => void }) 
           {order.status === "paid" ? "Print receipt" : "Print bill"}
         </button>
         {order.status === "paid" && refundable > 0 && (
-          <button className="btn" onClick={() => setRefunding(true)}>
+          <button
+            className="btn"
+            onClick={() => {
+              if (!usePos.getState().currentDayId) return toast("Start the day on the Order screen first. A refund belongs to the day it is given.");
+              setRefunding(true);
+            }}
+          >
             Refund
           </button>
         )}
@@ -366,9 +372,9 @@ function OrderDetail({ order, onClose }: { order: Order; onClose: () => void }) 
           onDone={async (amount, method, reason) => {
             const ok = await approve({ title: `Refund ${m(amount)}`, detail: `Order #${order.number} · ${reason}`, reasons: [], needManager: true, me });
             if (!ok) return;
-            usePos.getState().refund(order.id, { amount, method, reason, by: me.id, approvedBy: ok.approvedBy });
+            const done = usePos.getState().refund(order.id, { amount, method, reason, by: me.id, approvedBy: ok.approvedBy });
             setRefunding(false);
-            toast(`Refunded ${m(amount)}`);
+            toast(done ? `Refunded ${m(amount)}` : "The refund could not be made. Check the day is open.");
           }}
         />
       )}

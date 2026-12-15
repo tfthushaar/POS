@@ -88,13 +88,19 @@ function ApprovalModal({ req }: { req: Request }) {
           </div>
         </div>
       ) : (
-        <button
-          className="btn primary lg"
-          disabled={!reasonOk}
-          onClick={() => done({ reason: finalReason, approvedBy: req.needManager ? req.me.id : null })}
-        >
-          {req.okLabel ?? "Confirm"}
-        </button>
+        <div className="row">
+          {/* Backing out is always a plain button beside going ahead, never only the small Close. */}
+          <button className="btn lg" onClick={() => done(null)}>
+            Cancel
+          </button>
+          <button
+            className="btn primary lg grow"
+            disabled={!reasonOk}
+            onClick={() => done({ reason: finalReason, approvedBy: req.needManager ? req.me.id : null })}
+          >
+            {req.okLabel ?? "Confirm"}
+          </button>
+        </div>
       )}
     </Modal>
   );
