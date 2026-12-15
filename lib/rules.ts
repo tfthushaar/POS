@@ -347,6 +347,7 @@ function acceptGuest(s: PosData, x: Ctx, g: GuestOrder, by: string): { orderId: 
   syncTickets(s, o);
   sendLines(s, x, o, lineIds);
   g.status = "accepted";
+  g.reason = short.length ? `Sold out: ${short.join(", ")}` : "";
   g.orderId = o.id;
   g.lineIds = lineIds;
   return { orderId: o.id, short };

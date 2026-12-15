@@ -1,0 +1,195 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+import { useEffect, useRef } from "react";
+import { create } from "zustand";
+import { chime } from "@/lib/chime";
+import { useDevice } from "@/lib/device";
+import { clashes, clock, elapsedMin, modsFor, plural } from "@/lib/orders";
+import { useMe, useNow, useSession } from "@/lib/session";
+import { usePos } from "@/lib/store";
+import type { GuestCall, GuestOrder } from "@/lib/types";
+import { approve } from "./Approval";
+import { Modal, toast, useMoney, useToast } from "./ui";
+
+// Where the team meets what guests do on their phones: orders to check, and tables asking for someone.
+
+const useInbox = create<{ open: boolean }>(() => ({ open: false }));
+export function openInbox() {
+  useToast.getState().hide(); // the message that led here has done its job
+  useInbox.setState({ open: true });
+}
+const close = () => useInbox.setState({ open: false });
+
+const tableName = (id: string | null) => {
+  const t = usePos.getState().tables.find((x) => x.id === id);
+  return t ? `Table ${t.name}` : "A table";
+};
+const callText = (c: GuestCall) => `${tableName(c.tableId)} ${c.kind === "bill" ? "wants the bill" : "needs help"}`;
+const orderFrom = (g: GuestOrder) => (g.tableId ? tableName(g.tableId) : `Collection · ${g.name}`);
+
+/** How many things from guests are waiting for someone on the team. */
+export function useWaiting(): number {
+  return usePos((s) => s.guestOrders.reduce((n, g) => n + (g.status === "waiting" ? 1 : 0), s.guestCalls.length));
+}
+
+/** A sound and a message the moment a guest sends something, on every screen but the kitchen's. */
+export function GuestAlerts({ quiet }: { quiet: boolean }) {
+  const orders = usePos((s) => s.guestOrders);
+  const calls = usePos((s) => s.guestCalls);
+  const seen = useRef<Set<string> | null>(null);
+  useEffect(() => {
+    const fresh = [...orders.filter((g) => g.status === "waiting"), ...calls];
+    const before = seen.current;
+    seen.current = new Set(fresh.map((x) => x.id));
+    if (quiet || !before) return;
+    const added = fresh.filter((x) => !before.has(x.id));
+    if (!added.length) return;
+    if (useDevice.getState().guestSound) chime();
+    const last = added[added.length - 1];
+    if (useSession.getState().staffId && !useInbox.getState().open) toast("kind" in last ? callText(last) : `New order · ${orderFrom(last)}`, { label: "Open", run: openInbox });
+  }, [orders, calls, quiet]);
+  return null;
+}
+
+/** In the header, only while something is waiting. */
+export function InboxButton() {
+  const n = useWaiting();
+  if (!n) return null;
+  return (
+    <button className="btn primary sm" onClick={openInbox}>
+      {n} from guests
+    </button>
+  );
+}
+
+export function InboxHost() {
+  const open = useInbox((s) => s.open);
+  const me = useMe();
+  return open && me ? <Inbox /> : null;
+}
+
+function Inbox() {
+  const orders = usePos((s) => s.guestOrders);
+  const calls = usePos((s) => s.guestCalls);
+  const open = usePos((s) => s.orders);
+  const now = useNow(15_000);
+  const router = useRouter();
+  const waiting = orders.filter((g) => g.status === "waiting");
+  const act = usePos.getState();
+  const none = !waiting.length && !calls.length;
+
+  useEffect(() => {
+    if (none) close();
+  }, [none]);
+
+  const ago = (at: number) => {
+    const min = elapsedMin(at, now);
+    return min ? `${min} min ago` : "just now";
+  };
+
+  return (
+    <Modal title="From guests" sub="Sent from their own phones" onClose={close} wide>
+      {calls.length > 0 && (
+        <div className="list">
+          {calls.map((c) => {
+            const o = open.find((x) => x.status === "open" && x.tableId === c.tableId);
+            return (
+              <div key={c.id} className="list-row two" style={{ cursor: "default" }}>
+                <span>
+                  <span className="strong">{callText(c)}</span> <span className="mute small">{ago(c.at)}</span>
+                </span>
+                <span className="row">
+                  {o && (
+                    <button
+                      className="btn"
+                      onClick={() => {
+                        useSession.getState().setOrder(o.id);
+                        router.push("/order");
+                        close();
+                      }}
+                    >
+                      Open bill
+                    </button>
+                  )}
+                  <button className="btn primary" onClick={() => act.answerCall(c.id)}>
+                    Done
+                  </button>
+                </span>
+              </div>
+            );
+          })}
+        </div>
+      )}
+      {waiting.map((g) => (
+        <Asked key={g.id} g={g} ago={ago(g.at)} />
+      ))}
+    </Modal>
+  );
+}
+
+function Asked({ g, ago }: { g: GuestOrder; ago: string }) {
+  const items = usePos((s) => s.items);
+  const groups = usePos((s) => s.modifierGroups);
+  const locale = usePos((s) => s.settings.locale);
+  const me = useMe()!;
+  const m = useMoney();
+  const act = usePos.getState();
+  const rows = g.lines.map((l) => {
+    const item = items.find((i) => i.id === l.itemId);
+    const mods = item ? modsFor(item, groups, l.optionIds) : [];
+    return { l, item, mods, price: item ? (item.price + mods.reduce((s, x) => s + x.price, 0)) * l.qty : 0 };
+  });
+
+  async function no() {
+    const r = await approve({ title: `Decline this order?`, detail: "The guest sees the reason on their phone.", reasons: ["The kitchen is too busy", "Please order with a member of staff", "We are about to close", "Other"], needManager: false, okLabel: "Decline", me });
+    if (r) act.declineGuestOrder(g.id, r.reason);
+  }
+
+  function yes() {
+    const r = act.acceptGuestOrder(g.id, me.id);
+    if (!r) toast("Everything on it has sold out. The guest has been told.");
+    else if (r.short.length) toast(`Sent, but ${r.short.join(" and ")} had sold out. The guest has been told.`);
+    else toast(`${orderFrom(g)} · sent to the kitchen`);
+  }
+
+  return (
+    <div className="asked">
+      <div className="between">
+        <span>
+          <span className="strong">{orderFrom(g)}</span> <span className="mute small">{ago}</span>
+        </span>
+        <span className="num strong">{m(rows.reduce((s, r) => s + r.price, 0))}</span>
+      </div>
+      {!g.tableId && (
+        <div className="mute">
+          {g.phone}
+          {g.readyBy ? ` · for ${clock(g.readyBy, locale)}` : ""}
+        </div>
+      )}
+      {g.allergy && <div className="kt-allergy">ALLERGY: {g.allergy}</div>}
+      <div className="col" style={{ gap: 4 }}>
+        {rows.map(({ l, item, mods }, i) => {
+          const hit = item ? clashes(item.allergens, g.allergy) : [];
+          return (
+            <div key={i}>
+              <span className="num strong">{l.qty}</span> {item?.name ?? "No longer on the menu"}
+              {mods.length > 0 && <span className="mute"> {mods.map((x) => x.name).join(", ")}</span>}
+              {l.note && <span className="mute"> &ldquo;{l.note}&rdquo;</span>}
+              {hit.length > 0 && <div className="kt-clash">Contains {hit.join(", ")}</div>}
+            </div>
+          );
+        })}
+      </div>
+      {g.note && <div className="note">{g.note}</div>}
+      <div className="row">
+        <button className="btn lg" onClick={() => void no()}>
+          Decline
+        </button>
+        <button className="btn primary lg grow" onClick={yes}>
+          Accept and send {plural(g.lines.reduce((n, l) => n + l.qty, 0), "item")}
+        </button>
+      </div>
+    </div>
+  );
+}

@@ -8,6 +8,8 @@ import type {
   Category,
   Day,
   Guest,
+  GuestCall,
+  GuestOrder,
   Item,
   ModifierGroup,
   Order,
@@ -281,7 +283,7 @@ export function newRestaurant(a: {
 }
 
 export function createSeed(now = Date.now()): PosData {
-  const settings = defaultSettings();
+  const settings: Settings = { ...defaultSettings(), guestTables: true, guestCollection: true };
   const { categories, items, modifierGroups } = seedMenu();
   const tables = seedTables();
   const staff = seedStaff();
@@ -289,9 +291,10 @@ export function createSeed(now = Date.now()): PosData {
   const rand = rng(20261215);
   const pick = <T,>(list: T[]) => list[Math.floor(rand() * list.length)];
 
+  const PAST = 6; // days already traded and closed, so reports have something to look back on
   const day: Day = {
     id: uid(),
-    number: 1,
+    number: PAST + 1,
     openedAt: now - 4 * 3600_000,
     openedBy: manager.id,
     float: 15000,
@@ -324,12 +327,12 @@ export function createSeed(now = Date.now()): PosData {
   const orders: Order[] = [];
   const tickets: Ticket[] = [];
 
-  function newOrder(type: OrderType, at: number, tableId: string | null, guestsN: number): Order {
-    day.orderSeq += 1;
+  function newOrder(type: OrderType, at: number, tableId: string | null, guestsN: number, on = day): Order {
+    on.orderSeq += 1;
     return {
       id: uid(),
-      number: day.orderSeq,
-      dayId: day.id,
+      number: on.orderSeq,
+      dayId: on.id,
       type,
       tableId,
       guests: guestsN,
@@ -410,38 +413,58 @@ export function createSeed(now = Date.now()): PosData {
     o.closedAt = at;
   }
 
-  // Finished orders spread across the afternoon.
-  const start = day.openedAt + 15 * 60_000;
-  const span = now - 50 * 60_000 - start;
-  const finished = 16;
-  for (let n = 0; n < finished; n++) {
-    const at = start + Math.floor((span * n) / finished);
-    const type: OrderType = n % 5 === 3 ? "takeaway" : "dine-in";
-    const table = type === "dine-in" ? pick(tables) : null;
-    const size = table ? Math.max(1, Math.min(table.seats, 1 + Math.floor(rand() * table.seats))) : 1;
-    const o = newOrder(type, at, table?.id ?? null, size);
-    if (type === "takeaway") {
-      const g = n % 2 === 0 ? guests[0] : null;
-      o.customer.name = g ? g.name : pick(["Mei", "Sophie", "Dan"]);
-      if (g) { o.customer.phone = g.phone; o.guestId = g.id; }
+  /** A stretch of ordinary trade: `finished` orders, taken and paid between `from` and `to`. */
+  function trade(on: Day, from: number, to: number, finished: number) {
+    for (let n = 0; n < finished; n++) {
+      const at = from + Math.floor(((to - from) * n) / finished);
+      const type: OrderType = n % 11 === 8 ? "delivery" : n % 5 === 3 ? "takeaway" : "dine-in";
+      const table = type === "dine-in" ? pick(tables) : null;
+      const size = table ? Math.max(1, Math.min(table.seats, 1 + Math.floor(rand() * table.seats))) : 1;
+      const o = newOrder(type, at, table?.id ?? null, size, on);
+      if (type === "delivery") {
+        o.customer = { name: guests[2].name, phone: guests[2].phone, address: "4 Mill Lane" };
+        o.guestId = guests[2].id;
+      }
+      if (type === "takeaway") {
+        const g = n % 2 === 0 ? guests[0] : null;
+        o.customer.name = g ? g.name : pick(["Mei", "Sophie", "Dan"]);
+        if (g) { o.customer.phone = g.phone; o.guestId = g.id; }
+      }
+      for (let g = 0; g < size; g++) {
+        add(o, pick(food));
+        if (rand() > 0.35) add(o, pick(drinks));
+      }
+      if (rand() > 0.6) add(o, pick(food.filter((i) => catOf(i)!.name === "Sides")));
+      send(o, at + 60_000, false);
+      if (n === 4) o.lines[0].comp = { reason: "Quality issue", by: server.id, approvedBy: manager.id, at: at + 30 * 60_000 };
+      if (n === 7) o.discount = { kind: "percent", value: 10, reason: "Regular guest", by: server.id, approvedBy: null };
+      if (n === 9 && o.lines.length > 1) o.lines[o.lines.length - 1].voided = { reason: "Wrong item", by: server.id, approvedBy: manager.id, at: at + 2 * 60_000 };
+      const method: PayMethod = n % 4 === 1 ? "cash" : "card";
+      const paidAt = Math.min(to + 49 * 60_000, at + (35 + Math.floor(rand() * 40)) * 60_000);
+      pay(o, paidAt, method, type === "takeaway" && n % 2 === 0 ? 10 : 0);
+      if (n === 11) {
+        o.refunds.push({ id: uid(), amount: 400, method: o.payments[0].method, reason: "Quality issue", by: server.id, approvedBy: manager.id, at: o.closedAt! + 5 * 60_000 });
+      }
+      orders.push(o);
     }
-    for (let g = 0; g < size; g++) {
-      add(o, pick(food));
-      if (rand() > 0.35) add(o, pick(drinks));
-    }
-    if (rand() > 0.6) add(o, pick(food.filter((i) => catOf(i)!.name === "Sides")));
-    send(o, at + 60_000, false);
-    if (n === 4) o.lines[0].comp = { reason: "Quality issue", by: server.id, approvedBy: manager.id, at: at + 30 * 60_000 };
-    if (n === 7) o.discount = { kind: "percent", value: 10, reason: "Regular guest", by: server.id, approvedBy: null };
-    if (n === 9 && o.lines.length > 1) o.lines[o.lines.length - 1].voided = { reason: "Wrong item", by: server.id, approvedBy: manager.id, at: at + 2 * 60_000 };
-    const method: PayMethod = n % 4 === 1 ? "cash" : "card";
-    const paidAt = Math.min(now - 60_000, at + (35 + Math.floor(rand() * 40)) * 60_000);
-    pay(o, paidAt, method, type === "takeaway" && n % 2 === 0 ? 10 : 0);
-    if (n === 11) {
-      o.refunds.push({ id: uid(), amount: 400, method: o.payments[0].method, reason: "Quality issue", by: server.id, approvedBy: manager.id, at: o.closedAt! + 5 * 60_000 });
-    }
-    orders.push(o);
   }
+
+  const days: Day[] = [];
+  for (let back = PAST; back > 0; back--) {
+    const openedAt = day.openedAt - back * 86400_000;
+    const closedAt = openedAt + 10 * 3600_000;
+    const past: Day = { id: uid(), number: PAST + 1 - back, openedAt, openedBy: manager.id, float: 15000, cashMoves: [], orderSeq: 0, closedAt, closedBy: manager.id, counted: null };
+    trade(past, openedAt + 30 * 60_000, closedAt - 90 * 60_000, 34 + Math.floor(rand() * 12));
+    const cash = orders.filter((o) => o.dayId === past.id).flatMap((o) => [...o.payments.filter((p) => p.method === "cash").map((p) => p.amount + p.tip), ...o.refunds.filter((r) => r.method === "cash").map((r) => -r.amount)]);
+    past.counted = past.float + cash.reduce((s, n) => s + n, 0) + pick([0, 0, -50, 100, -200]);
+    // The kitchen starts first, the server leaves last, and the manager does the middle of the day.
+    [cook, server, manager].forEach((s, i) => shifts.push({ id: uid(), staffId: s.id, start: openedAt + (i * 70 - 20) * 60_000, end: closedAt - (i === 2 ? 150 : 100 - i * 90) * 60_000 }));
+    days.push(past);
+  }
+  days.push(day);
+
+  // Today so far, then what is going on right now.
+  trade(day, day.openedAt + 15 * 60_000, now - 50 * 60_000, 24);
 
   // Table 3: starters eaten, mains cooking for 12 minutes.
   const t3 = newOrder("dine-in", now - 38 * 60_000, tables[2].id, 2);
@@ -499,11 +522,31 @@ export function createSeed(now = Date.now()): PosData {
   tickets.push(...send(away, now - 3 * 60_000));
   orders.push(away);
 
+  // A delivery for later, taken by phone and not sent to the kitchen yet.
+  const drop = newOrder("delivery", now - 2 * 60_000, null, 1);
+  drop.customer = { name: guests[2].name, phone: guests[2].phone, address: "4 Mill Lane" };
+  drop.guestId = guests[2].id;
+  drop.readyBy = quarter(now + 50 * 60_000);
+  add(drop, byName("Chicken tikka masala"), 1, ["o-hot"]);
+  add(drop, byName("Garlic bread"));
+  orders.push(drop);
+
   const bookings: Booking[] = [
+    { id: uid(), name: "Hannah", phone: "07700 900345", size: 2, at: quarter(now - 150 * 60_000), quoteMin: null, tableId: null, note: "", status: "no-show", orderId: null, createdAt: now - 2 * 86400_000 },
+    { id: uid(), name: "Okoro family", phone: "07700 900678", size: 8, at: quarter(now + 24 * 3600_000), quoteMin: null, tableId: tables[10].id, note: "High chair", status: "booked", orderId: null, createdAt: now - 4 * 86400_000 },
     { id: uid(), name: "Priya Patel", phone: guests[1].phone, size: 4, at: quarter(now + 40 * 60_000), quoteMin: null, tableId: tables[3].id, note: "Window if possible", status: "booked", orderId: null, createdAt: now - 3 * 86400_000 },
     { id: uid(), name: "Tom Okafor", phone: guests[2].phone, size: 6, at: quarter(now + 100 * 60_000), quoteMin: null, tableId: tables[5].id, note: "Birthday", status: "booked", orderId: null, createdAt: now - 86400_000 },
     { id: uid(), name: "Mei", phone: "", size: 2, at: now - 6 * 60_000, quoteMin: 15, tableId: null, note: "", status: "waiting", orderId: null, createdAt: now - 6 * 60_000 },
   ];
+
+  // Guests on their own phones: one table and one collection waiting to be checked, and a table asking to pay.
+  const ask = (g: Pick<GuestOrder, "tableId" | "name" | "phone" | "allergy" | "note" | "readyBy" | "lines" | "at">): GuestOrder => ({ id: uid(24), status: "waiting", reason: "", answeredAt: null, orderId: null, lineIds: [], ...g });
+  const want = (name: string, qty = 1, optionIds: string[] = [], note = "") => ({ itemId: byName(name).id, optionIds, note, qty });
+  const guestOrders: GuestOrder[] = [
+    ask({ tableId: tables[2].id, name: "", phone: "", allergy: "", note: "", readyBy: null, at: now - 60_000, lines: [want("House red, 175ml", 2), want("Garlic bread")] }),
+    ask({ tableId: null, name: "Sophie", phone: "07700 900222", allergy: "Milk", note: "", readyBy: quarter(now + 30 * 60_000), at: now - 2 * 60_000, lines: [want("Chicken tikka masala", 1, ["o-mild"]), want("Chips")] }),
+  ];
+  const guestCalls: GuestCall[] = [{ id: uid(), tableId: tables[8].id, kind: "help", at: now - 60_000 }];
 
   return {
     settings,
@@ -514,13 +557,13 @@ export function createSeed(now = Date.now()): PosData {
     staff,
     orders,
     tickets,
-    days: [day],
+    days,
     currentDayId: day.id,
     shifts,
     guests,
     bookings,
-    guestOrders: [],
-    guestCalls: [],
+    guestOrders,
+    guestCalls,
     moved: {},
   };
 }

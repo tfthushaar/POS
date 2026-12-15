@@ -1,5 +1,6 @@
 "use client";
 
+import { useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { useAi } from "@/lib/ai";
 import { currencyExponent, money, toMajorInput, toMinor } from "@/lib/money";
@@ -11,20 +12,27 @@ import { ALLERGENS, COURSES, type Allergen, type Category, type Item, type Modif
 import { approve } from "./Approval";
 import Devices from "./Devices";
 import GetStarted, { useTodo } from "./GetStarted";
+import GuestSetup from "./GuestSetup";
 import MenuImport from "./MenuImport";
 import { Check, Field, Modal, Seg, toast, useFmt } from "./ui";
 
-export type Tab = "start" | "business" | "menu" | "tables" | "staff" | "devices";
+export type Tab = "start" | "business" | "menu" | "tables" | "guests" | "staff" | "devices";
 
 export default function Setup() {
   const todo = useTodo();
   const [tab, setTab] = useState<Tab>(todo ? "start" : "business");
+  // A link can lead straight to one part, like /setup?tab=menu.
+  const asked = useSearchParams().get("tab");
+  useEffect(() => {
+    if (asked && ["business", "menu", "tables", "guests", "staff", "devices"].includes(asked)) setTab(asked as Tab);
+  }, [asked]);
   const [importing, setImporting] = useState(false);
   const tabs: { id: Tab; label: string }[] = [
     ...(todo || tab === "start" ? [{ id: "start" as const, label: "Get started" }] : []),
     { id: "business", label: "Business and tax" },
     { id: "menu", label: "Menu" },
     { id: "tables", label: "Tables" },
+    { id: "guests", label: "Guest ordering" },
     { id: "staff", label: "Staff" },
     { id: "devices", label: "Devices" },
   ];
@@ -56,6 +64,7 @@ export default function Setup() {
         {tab === "business" && <Business />}
         {tab === "menu" && <Menu paste={importing} />}
         {tab === "tables" && <TablesSetup />}
+        {tab === "guests" && <GuestSetup go={setTab} />}
         {tab === "staff" && <StaffSetup />}
         {tab === "devices" && <Devices />}
       </div>

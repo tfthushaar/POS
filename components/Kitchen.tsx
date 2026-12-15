@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { chime, useSoundAllowed } from "@/lib/chime";
 import { useDevice } from "@/lib/device";
 import { clock } from "@/lib/orders";
 import { useNow } from "@/lib/session";
@@ -17,30 +18,6 @@ function mmss(ms: number) {
   return `${m}:${String(s % 60).padStart(2, "0")}`;
 }
 
-/** A short two-note chime, made in the browser so there is no sound file to load. */
-function chime() {
-  try {
-    const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    const ctx = new Ctx();
-    [880, 1320].forEach((f, i) => {
-      const o = ctx.createOscillator();
-      const g = ctx.createGain();
-      o.frequency.value = f;
-      o.type = "sine";
-      const t = ctx.currentTime + i * 0.16;
-      g.gain.setValueAtTime(0.0001, t);
-      g.gain.exponentialRampToValueAtTime(0.25, t + 0.02);
-      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.3);
-      o.connect(g).connect(ctx.destination);
-      o.start(t);
-      o.stop(t + 0.32);
-    });
-    setTimeout(() => void ctx.close(), 800);
-  } catch {
-    // No audio on this device; the screen still updates.
-  }
-}
-
 export default function Kitchen() {
   const tickets = usePos((s) => s.tickets);
   const stations = usePos((s) => s.settings.stations);
@@ -48,6 +25,7 @@ export default function Kitchen() {
   const locale = usePos((s) => s.settings.locale);
   const sound = useDevice((s) => s.kitchenSound);
   const setSound = useDevice((s) => s.setKitchenSound);
+  const allowed = useSoundAllowed();
   const act = usePos.getState();
   const now = useNow(1000);
   const [station, setStation] = useState("all");
@@ -93,8 +71,16 @@ export default function Kitchen() {
         </div>
         <div className="row mute">
           {late > 0 && <span className="tag inv">{late} late</span>}
-          <button className="btn ghost sm" onClick={() => { setSound(!sound); if (!sound) chime(); }}>
-            Sound {sound ? "on" : "off"}
+          <button
+            className={`btn sm${sound && !allowed ? "" : " ghost"}`}
+            onClick={() => {
+              // Before the first tap the browser is keeping quiet: this tap turns the sound on, not off.
+              if (sound && allowed) return setSound(false);
+              setSound(true);
+              chime();
+            }}
+          >
+            {sound && !allowed ? "Tap for sound" : `Sound ${sound ? "on" : "off"}`}
           </button>
           <span className="num" style={{ color: "var(--fg)", fontSize: 16 }}>
             {clock(now, locale)}

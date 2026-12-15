@@ -9,15 +9,15 @@ import { usePos, useTicketClashes } from "@/lib/store";
 import { computeTotals, lineGross, splitTax } from "@/lib/totals";
 import { COURSES, type Order, type Ticket } from "@/lib/types";
 
-const usePrint = create<{ node: ReactNode; seq: number }>(() => ({ node: null, seq: 0 }));
+const usePrint = create<{ node: ReactNode; seq: number; paper: "roll" | "page" }>(() => ({ node: null, seq: 0, paper: "roll" }));
 
-/** Renders `node` into the print area and opens the browser's print dialog. */
-export function printNode(node: ReactNode) {
-  usePrint.setState((s) => ({ node, seq: s.seq + 1 }));
+/** Renders `node` into the print area and opens the browser's print dialog. `page` is for a normal printer. */
+export function printNode(node: ReactNode, paper: "roll" | "page" = "roll") {
+  usePrint.setState((s) => ({ node, seq: s.seq + 1, paper }));
 }
 
 export function PrintHost() {
-  const { node, seq } = usePrint();
+  const { node, seq, paper } = usePrint();
   useEffect(() => {
     if (!seq) return;
     // Two frames so the portal has painted before the dialog snapshots the page.
@@ -25,7 +25,7 @@ export function PrintHost() {
     return () => cancelAnimationFrame(id);
   }, [seq]);
   if (typeof document === "undefined") return null;
-  return createPortal(<div id="print">{node}</div>, document.body);
+  return createPortal(<div id="print" className={paper}>{node}</div>, document.body);
 }
 
 const PAY_LABEL: Record<string, string> = { cash: "Cash", card: "Card", upi: "UPI", other: "Other" };

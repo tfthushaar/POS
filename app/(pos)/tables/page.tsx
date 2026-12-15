@@ -1,5 +1,10 @@
+import { Suspense } from "react";
 import Tables from "@/components/Tables";
 
 export default function TablesPage() {
-  return <Tables />;
+  return (
+    <Suspense>
+      <Tables />
+    </Suspense>
+  );
 }

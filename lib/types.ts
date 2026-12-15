@@ -313,7 +313,7 @@ export interface GuestOrder {
   lines: { itemId: string; optionIds: string[]; note: string; qty: number }[];
   at: number;
   status: "waiting" | "accepted" | "declined";
-  reason: string; // why it was declined
+  reason: string; // why it was declined, or what had sold out
   answeredAt: number | null;
   orderId: string | null;
   lineIds: string[];

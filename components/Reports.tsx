@@ -12,6 +12,7 @@ import { computeTotals, lineGross, lineUnit } from "@/lib/totals";
 import { usePos } from "@/lib/store";
 import type { Day, Order, PayMethod, Settings } from "@/lib/types";
 import { approve } from "./Approval";
+import { openInbox } from "./Inbox";
 import { printNode } from "./Print";
 import { Modal, Seg, toast, useFmt } from "./ui";
 
@@ -128,7 +129,7 @@ function DayView({ day, orders, days, onPick }: { day: Day; orders: Order[]; day
         </div>
         <div className="row wrap">
           {days.length > 1 && (
-            <select className="select" style={{ width: 160 }} value={day.id} onChange={(e) => onPick(e.target.value)}>
+            <select className="select" style={{ width: 190 }} value={day.id} onChange={(e) => onPick(e.target.value)}>
               {days.map((d) => (
                 <option key={d.id} value={d.id}>
                   {d.id !== openId ? `Day ${d.number} · ${new Date(d.openedAt).toLocaleDateString(settings.locale)}` : "Today"}
@@ -442,10 +443,28 @@ function CloseDayModal({ r, onClose, onConfirm }: { r: DayReport; onClose: () =>
   const fmt = useFmt();
   const tables = usePos((s) => s.tables);
   const router = useRouter();
+  const fromGuests = usePos((s) => s.guestOrders.filter((g) => g.status === "waiting").length);
   const [value, setValue] = useState("");
   const [shown, setShown] = useState(false);
   const counted = toMinor(value, fmt.currency);
   const m = (n: number) => money(n, fmt);
+
+  if (fromGuests > 0) {
+    return (
+      <Modal title="Guests are waiting" onClose={onClose}>
+        <div>There {fromGuests === 1 ? "is 1 order" : `are ${fromGuests} orders`} from guests&apos; phones that nobody has answered.</div>
+        <button
+          className="btn primary lg"
+          onClick={() => {
+            onClose();
+            openInbox();
+          }}
+        >
+          See them
+        </button>
+      </Modal>
+    );
+  }
 
   if (r.open.length > 0) {
     return (

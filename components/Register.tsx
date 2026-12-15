@@ -464,8 +464,8 @@ function TicketWho(props: {
   const table = tables.find((t) => t.id === props.tableId);
   const o = props.order;
   return (
-    <div className="between">
-      <div className="row" style={{ minWidth: 0 }}>
+    <div className="ticket-who">
+      <div className="row">
         {props.type === "dine-in" ? (
           <button className="btn sm" onClick={props.onTable}>
             {table ? `Table ${table.name} · ${plural(props.guests, "guest")}` : "Choose table"}
@@ -654,6 +654,7 @@ function TicketFoot(props: {
   const { order, me } = props;
   const act = usePos.getState();
   const settings = usePos((s) => s.settings);
+  const tables = usePos((s) => s.tables);
   const fmt = order ? { currency: order.pricing.currency, locale: order.pricing.locale } : settings;
   const m = (n: number) => money(n, fmt);
   const t = order ? computeTotals(order) : null;
@@ -687,8 +688,11 @@ function TicketFoot(props: {
 
   return (
     <>
+      {props.folded && order?.allergy && <div className="alert only-sm fold-alert">Allergy: {order.allergy}</div>}
       <button className="btn only-sm fold-btn" onClick={() => props.setFolded(!props.folded)}>
-        <span>{props.folded ? (count ? `${plural(count, "item")}${t ? ` · ${m(t.balance)}` : ""}` : "Ticket is empty") : "Back to the menu"}</span>
+        <span className="fold-what">
+          {!props.folded ? "Back to the menu" : [order && (order.tableId || order.customer.name) ? orderLabel(order, tables) : "", count ? plural(count, "item") : order ? "" : "Ticket is empty", count && t ? m(t.balance) : ""].filter(Boolean).join(" · ")}
+        </span>
         <span className="strong">{props.folded ? "View ticket" : "Close"}</span>
       </button>
       {t && p && order && order.lines.length > 0 && (

@@ -532,7 +532,7 @@ a.btn {
 /* ---------- lock ---------- */
 
 .lock {
-  height: 100dvh;
+  min-height: 100dvh;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -665,7 +665,7 @@ a.btn {
   padding: 16px;
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(148px, 1fr));
-  grid-auto-rows: 88px;
+  grid-auto-rows: max-content;
   gap: 8px;
   align-content: start;
 }
@@ -679,7 +679,9 @@ a.btn {
   display: flex;
   flex-direction: column;
   justify-content: space-between;
+  gap: 6px;
   min-width: 0;
+  min-height: 88px;
   transition: border-color 0.1s;
 }
 
@@ -692,6 +694,7 @@ a.btn {
 }
 
 .tile .name {
+  flex: none;
   font-weight: 500;
   display: -webkit-box;
   -webkit-line-clamp: 2;
@@ -702,8 +705,9 @@ a.btn {
 .tile .meta {
   display: flex;
   justify-content: space-between;
-  align-items: center;
-  gap: 6px;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0 6px;
   color: var(--mute);
   font-size: 13px;
 }
@@ -731,6 +735,22 @@ a.btn {
   display: flex;
   flex-direction: column;
   gap: 10px;
+}
+
+.ticket-who {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 4px;
+}
+
+.ticket-who .row {
+  gap: 4px;
+}
+
+.ticket-who .btn.ghost {
+  padding: 0 8px;
 }
 
 .lines {
@@ -1331,6 +1351,7 @@ a.btn {
   .app,
   .shade,
   .toast,
+  .guest,
   .lock {
     display: none !important;
   }
@@ -1342,6 +1363,16 @@ a.btn {
     font-size: 11px;
     line-height: 1.35;
     color: #000;
+  }
+
+  /* An ordinary printer rather than a receipt roll. */
+  #print.page {
+    width: auto;
+    height: auto;
+    padding: 6mm;
+    overflow: visible;
+    font-family: var(--sans);
+    font-size: 10pt;
   }
 }
 
@@ -1572,6 +1603,278 @@ a.btn {
   color: var(--mute);
 }
 
+/* ---------- from guests, on the till ---------- */
+
+.asked {
+  border: 1px solid var(--line-2);
+  border-radius: var(--r);
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.asked .kt-clash,
+.guest-line .kt-clash {
+  width: fit-content;
+  margin-top: 2px;
+}
+
+.t-want {
+  font-size: 12px;
+  font-weight: 650;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-thickness: 2px;
+}
+
+.table.asks {
+  border-color: var(--fg);
+  border-width: 2px;
+}
+
+/* ---------- the guest's page ---------- */
+
+.guest {
+  max-width: 640px;
+  margin: 0 auto;
+  min-height: 100dvh;
+  padding-bottom: calc(96px + env(safe-area-inset-bottom));
+  font-size: 16px;
+}
+
+.guest .small {
+  font-size: 13px;
+}
+
+.guest .btn {
+  min-height: 44px;
+}
+
+.guest .btn.ghost.sm {
+  min-height: 36px;
+}
+
+.guest-pad {
+  margin: 0 16px 16px;
+}
+
+.guest-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 20px 16px 16px;
+}
+
+.guest-cats {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  display: flex;
+  gap: 4px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  background: var(--bg);
+  border-bottom: 1px solid var(--line);
+  padding: 8px 12px;
+}
+
+.guest-cats button {
+  border: 0;
+  background: transparent;
+  border-radius: var(--r);
+  padding: 0 12px;
+  min-height: 40px;
+  font-weight: 500;
+  color: var(--mute);
+  white-space: nowrap;
+}
+
+.guest-cats button.on {
+  background: var(--fg);
+  color: var(--bg);
+}
+
+.guest-cat {
+  padding: 24px 16px 0;
+  scroll-margin-top: 48px;
+}
+
+.guest-cat .h2 {
+  font-size: 18px;
+  margin-bottom: 4px;
+}
+
+.guest-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.guest-item.out {
+  color: var(--faint);
+}
+
+.guest-about {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  border: 0;
+  background: transparent;
+  padding: 12px 0;
+  text-align: left;
+}
+
+.guest-about:disabled {
+  color: inherit;
+  cursor: default;
+}
+
+.guest-about .name {
+  font-weight: 500;
+}
+
+.guest-bar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 20;
+  background: var(--bg);
+  border-top: 1px solid var(--line);
+  padding: 10px 16px calc(10px + env(safe-area-inset-bottom));
+}
+
+.guest-bar .btn {
+  max-width: 608px;
+  margin: 0 auto;
+  display: flex;
+  justify-content: space-between;
+}
+
+.guest-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.guest-status {
+  background: var(--fg);
+  color: var(--bg);
+  border-radius: var(--r);
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.guest-status .quiet {
+  opacity: 0.75;
+}
+
+.guest-status.over {
+  background: transparent;
+  color: var(--fg);
+  border: 1px solid var(--line-2);
+}
+
+.guest-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.guest-price {
+  min-width: 64px;
+  text-align: right;
+}
+
+.stepper.tall {
+  height: 44px;
+}
+
+.stepper.tall button {
+  width: 44px;
+}
+
+.choices.two {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+}
+
+.choices.two .choice {
+  min-height: 48px;
+}
+
+.guest-two {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+@media (max-width: 420px) {
+  .guest-two {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* ---------- printed codes ---------- */
+
+.codes {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 5mm;
+}
+
+.code-card {
+  border: 1px solid #bbb;
+  border-radius: 3mm;
+  padding: 5mm 3mm;
+  text-align: center;
+  break-inside: avoid;
+}
+
+.code-card .qr {
+  padding: 3mm 0;
+}
+
+.code-card .qr canvas {
+  border: 0;
+  width: 42mm !important;
+  height: 42mm !important;
+}
+
+.code-name {
+  font-size: 12pt;
+  font-weight: 600;
+}
+
+.code-table {
+  font-size: 18pt;
+  font-weight: 700;
+}
+
+.code-card.poster {
+  border: 0;
+  padding: 30mm 0;
+}
+
+.code-card.poster .qr canvas {
+  width: 110mm !important;
+  height: 110mm !important;
+}
+
+.code-card.poster .code-name {
+  font-size: 30pt;
+}
+
 /* ---------- small screens ---------- */
 
 .only-sm {
@@ -1585,10 +1888,6 @@ a.btn {
 }
 
 @media (max-width: 860px) {
-  .only-sm {
-    display: flex !important;
-  }
-
   /* On a phone the header takes two rows, so every screen's name stays in view without scrolling. */
   .app {
     --bar-h: 92px;
@@ -1599,6 +1898,11 @@ a.btn {
     align-content: center;
     gap: 4px 12px;
     padding: 0 10px;
+  }
+
+  /* When the header has something to say, that gets the room. */
+  .who:has(.btn:not(.ghost), .tag) .name {
+    display: none;
   }
 
   .brand {
@@ -1623,12 +1927,14 @@ a.btn {
     font-size: 14px;
   }
 
+  /* An upright tablet keeps the ticket in view beside the menu. */
   .register {
-    grid-template-columns: 1fr;
-    grid-template-rows: auto minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr) 320px;
+    grid-template-rows: auto minmax(0, 1fr);
   }
 
   .cats {
+    grid-column: 1 / -1;
     flex-direction: row;
     overflow-x: auto;
     border-right: 0;
@@ -1640,44 +1946,12 @@ a.btn {
     white-space: nowrap;
   }
 
-  .tiles {
-    grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
-    grid-auto-rows: 76px;
-    padding: 10px;
-    gap: 6px;
-  }
-
   .menu-top {
     padding: 8px 10px;
   }
 
-  /* On a phone the ticket is a bar at the bottom that opens into a full-screen sheet. */
-  .ticket {
-    border-left: 0;
-    border-top: 1px solid var(--fg);
-  }
-
-  .ticket:not(.folded) {
-    position: fixed;
-    inset: var(--bar-h) 0 0 0;
-    z-index: 30;
-    border-top: 0;
-  }
-
-  .ticket.folded .lines,
-  .ticket.folded .sums,
-  .ticket.folded .ticket-head,
-  .ticket.folded .more-acts {
-    display: none !important;
-  }
-
-  .ticket .fold-btn {
-    margin: 8px 16px 0;
-    justify-content: space-between;
-  }
-
-  .ticket-foot {
-    padding: 8px 12px 12px;
+  .subnav button {
+    white-space: nowrap;
   }
 
   .shade {
@@ -1755,5 +2029,163 @@ a.btn {
 
   .page {
     padding: 16px 14px 64px;
+  }
+}
+
+@media (max-width: 559px), (max-width: 699px) and (min-height: 501px) {
+  .only-sm {
+    display: flex !important;
+  }
+
+  .register {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto minmax(0, 1fr) auto;
+  }
+
+  .tiles {
+    grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
+    padding: 10px;
+    gap: 6px;
+  }
+
+  .tile {
+    min-height: 76px;
+  }
+
+  /* On a phone the ticket is a bar at the bottom that opens into a full-screen sheet. */
+  .ticket {
+    border-left: 0;
+    border-top: 1px solid var(--fg);
+  }
+
+  .ticket:not(.folded) {
+    position: fixed;
+    inset: var(--bar-h) 0 0 0;
+    z-index: 30;
+    border-top: 0;
+  }
+
+  .ticket.folded .lines,
+  .ticket.folded .sums,
+  .ticket.folded .ticket-head,
+  .ticket.folded .more-acts {
+    display: none !important;
+  }
+
+  .fold-alert {
+    margin: 8px 16px 0;
+  }
+
+  .fold-what {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .ticket .fold-btn {
+    margin: 8px 16px 0;
+    justify-content: space-between;
+  }
+
+  .ticket-foot {
+    padding: 8px 12px 12px;
+  }
+}
+
+/* A phone held sideways: one row of header, and the ticket scrolls as one with Pay always in view. */
+@media (min-width: 560px) and (max-height: 500px) {
+  .app {
+    --bar-h: 48px;
+  }
+
+  .bar {
+    flex-wrap: nowrap;
+    gap: 8px;
+    padding: 0 8px;
+  }
+
+  .brand {
+    display: none;
+  }
+
+  .nav {
+    order: 0;
+    flex: 1;
+    min-width: 0;
+  }
+
+  .nav a {
+    padding: 6px 4px;
+  }
+
+  .register {
+    grid-template-columns: 112px minmax(0, 1fr) 320px;
+    grid-template-rows: minmax(0, 1fr);
+  }
+
+  .cats {
+    grid-column: auto;
+    flex-direction: column;
+    overflow: hidden auto;
+    border-right: 1px solid var(--line);
+    border-bottom: 0;
+    padding: 6px;
+  }
+
+  .cats button {
+    white-space: normal;
+    padding: 8px;
+  }
+
+  .menu-top {
+    padding: 6px 8px;
+  }
+
+  .tiles {
+    grid-template-columns: repeat(auto-fill, minmax(124px, 1fr));
+    padding: 8px;
+    gap: 6px;
+  }
+
+  .tile {
+    min-height: 64px;
+    padding: 8px 10px;
+  }
+
+  .ticket {
+    overflow-y: auto;
+  }
+
+  .lines {
+    flex: none;
+    overflow: visible;
+  }
+
+  .ticket-foot {
+    display: contents;
+  }
+
+  .ticket-foot .acts {
+    position: sticky;
+    bottom: 0;
+    margin-top: auto;
+    padding: 8px 12px;
+    background: var(--bg);
+    border-top: 1px solid var(--line);
+  }
+
+  .ticket-foot .more-acts {
+    padding: 0 12px 8px;
+  }
+
+  .lock {
+    padding: 10px;
+  }
+
+  .lock-inner {
+    gap: 10px;
+  }
+
+  .pad button {
+    height: 46px;
   }
 }

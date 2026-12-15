@@ -1,7 +1,7 @@
 "use client";
 
-import { useRouter } from "next/navigation";
-import { useMemo, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { useEffect, useMemo, useState } from "react";
 import { money } from "@/lib/money";
 import { now as timeNow } from "@/lib/clock";
 import { clock, elapsedMin, plural, samePhone, uid } from "@/lib/orders";
@@ -9,6 +9,7 @@ import { useMe, useNow, useSession } from "@/lib/session";
 import { useCurrentDay, usePos } from "@/lib/store";
 import { computeTotals } from "@/lib/totals";
 import type { Booking, Table } from "@/lib/types";
+import { openInbox } from "./Inbox";
 import { Field, Modal, Seg, toast } from "./ui";
 
 type View = "floor" | "bookings";
@@ -20,7 +21,11 @@ function startOfDay(ts: number) {
 }
 
 export default function Tables() {
+  const asked = useSearchParams().get("view");
   const [view, setView] = useState<View>("floor");
+  useEffect(() => {
+    if (asked === "bookings") setView("bookings");
+  }, [asked]);
   const bookings = usePos((s) => s.bookings);
   const now = useNow(30_000);
   const today = startOfDay(now);
@@ -64,6 +69,28 @@ function Floor({ now }: { now: number }) {
   const day = useCurrentDay();
   const { openOrder, me } = useSeat();
   const [seat, setSeat] = useState<Table | null>(null);
+  const asked = usePos((s) => s.guestOrders);
+  const calls = usePos((s) => s.guestCalls);
+
+  /** What guests at a table want from the team right now, most pressing first. */
+  const wants = (tableId: string) =>
+    asked.some((g) => g.status === "waiting" && g.tableId === tableId)
+      ? "New order"
+      : calls.some((c) => c.tableId === tableId && c.kind === "help")
+        ? "Needs help"
+        : calls.some((c) => c.tableId === tableId && c.kind === "bill")
+          ? "Wants bill"
+          : "";
+
+  /** Opening a table that asked for someone answers it. Returns true when there is an order to check first. */
+  function attend(tableId: string): boolean {
+    if (asked.some((g) => g.status === "waiting" && g.tableId === tableId)) {
+      openInbox();
+      return true;
+    }
+    for (const c of calls) if (c.tableId === tableId && c.kind === "help") usePos.getState().answerCall(c.id);
+    return false;
+  }
 
   const open = orders.filter((o) => o.status === "open" && o.tableId);
   const byTable = new Map(open.map((o) => [o.tableId!, o]));
@@ -83,12 +110,14 @@ function Floor({ now }: { now: number }) {
         {tables.map((t) => {
           const o = byTable.get(t.id);
           const b = nextBooking(t.id);
+          const want = wants(t.id);
           if (!o) {
             return (
-              <button key={t.id} className="table" onClick={() => (day ? setSeat(t) : toast("Start the day on the Order screen first"))}>
+              <button key={t.id} className={`table${want ? " asks" : ""}`} onClick={() => (!day ? toast("Start the day on the Order screen first") : attend(t.id) || setSeat(t))}>
                 <span className="t-name">{t.name}</span>
                 <div className="col" style={{ gap: 2 }}>
-                  {b && <span className="t-tag">Booked {clock(b.at, locale)} · {b.size}</span>}
+                  {want && <span className="t-want">{want}</span>}
+                  {b && <span className="t-tag">Booked {clock(b.at, locale)} for {b.size}</span>}
                   <span className="mute small">{plural(t.seats, "seat")} · free</span>
                 </div>
               </button>
@@ -112,13 +141,13 @@ function Floor({ now }: { now: number }) {
                       ? "Eating"
                       : "Seated";
           return (
-            <button key={t.id} className={`table ${o.billPrintedAt ? "bill" : "busy"}`} onClick={() => openOrder(o.id)}>
+            <button key={t.id} className={`table ${o.billPrintedAt ? "bill" : "busy"}`} onClick={() => attend(t.id) || openOrder(o.id)}>
               <div className="between" style={{ alignItems: "flex-start" }}>
                 <span className="t-name">{t.name}</span>
                 <span className="num small">{elapsedMin(o.createdAt, now)} min</span>
               </div>
               <div className="col" style={{ gap: 2 }}>
-                <span className={`small ${readyAt.length && !o.billPrintedAt ? "strong" : ""}`}>{status}</span>
+                {want ? <span className="t-want">{want}</span> : <span className={`small ${readyAt.length && !o.billPrintedAt ? "strong" : ""}`}>{status}</span>}
                 <div className="between small t-foot">
                   <span className="mute">{plural(o.guests, "guest")}</span>
                   {o.lines.length > 0 && <span className="num">{money(total.balance, { currency: o.pricing.currency, locale: o.pricing.locale })}</span>}

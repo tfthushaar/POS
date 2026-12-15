@@ -6,11 +6,14 @@ import { useEffect, useState, type ReactNode } from "react";
 import { now } from "@/lib/clock";
 import { useDevice } from "@/lib/device";
 import { askVenue, openWelcome, start, useLink } from "@/lib/engine";
+import { DEMO } from "@/lib/mode";
 import { clock, plural } from "@/lib/orders";
 import { useMe, useSession } from "@/lib/session";
 import { usePos } from "@/lib/store";
 import type { Role } from "@/lib/types";
 import { ApprovalHost } from "./Approval";
+import { DemoGuideHost, openGuide } from "./DemoGuide";
+import { GuestAlerts, InboxButton, InboxHost, useWaiting } from "./Inbox";
 import PinPad from "./PinPad";
 import { PrintHost } from "./Print";
 import { BUILD } from "@/lib/sync-types";
@@ -39,6 +42,7 @@ export default function Shell({ children }: { children: ReactNode }) {
   const me = useMe();
   const theme = useDevice((s) => s.theme);
   const businessName = usePos((s) => s.settings.businessName);
+  const demo = usePos((s) => !!s.settings.demo);
   const pathname = usePathname();
   const router = useRouter();
 
@@ -75,8 +79,12 @@ export default function Shell({ children }: { children: ReactNode }) {
     if (ready && me && !allowed && links[0]) router.replace(links[0].href);
   }, [ready, me, allowed, links, router]);
 
+  const inKitchen = me?.role === "kitchen" || within(pathname, "/kitchen");
   const hosts = (
     <>
+      <GuestAlerts quiet={inKitchen} />
+      <InboxHost />
+      <DemoGuideHost />
       <ApprovalHost />
       <ToastHost />
       <PrintHost />
@@ -113,7 +121,13 @@ export default function Shell({ children }: { children: ReactNode }) {
             ))}
           </nav>
           <div className="who">
+            {me.role !== "kitchen" && <InboxButton />}
             <LinkState />
+            {(DEMO || demo) && me.role !== "kitchen" && (
+              <button className="btn sm" onClick={openGuide}>
+                What to try
+              </button>
+            )}
             <span className="name mute small">
               {me.name} · {ROLE_LABEL[me.role]}
             </span>
@@ -157,8 +171,10 @@ function LinkState() {
 }
 
 /**
- * Moves to a new version by itself when nobody is in the middle of something: at the PIN screen, or on a
- * screen nobody has touched for a few minutes. Once per version, so a slow release cannot make it loop.
+ * Moves to a new version by itself when nobody is in the middle of something. Once per version, so a slow release
+ * cannot make it loop. During a trading day it waits until the screen has been left for hours, because a page that
+ * has just reloaded may not make a sound until it is touched, and a kitchen would miss its next ticket. The Update
+ * button is there for anyone who wants it sooner.
  */
 function useUpdate(ready: boolean) {
   const update = useLink((s) => s.update);
@@ -172,7 +188,8 @@ function useUpdate(ready: boolean) {
       const { online } = useLink.getState();
       const { staffId, orderId } = useSession.getState();
       const quiet = Date.now() - last;
-      if (!online || orderId || quiet < (staffId ? 180_000 : 10_000) || document.querySelector(".modal")) return;
+      const wait = usePos.getState().currentDayId ? 4 * 3600_000 : staffId ? 180_000 : 10_000;
+      if (!online || orderId || quiet < wait || document.querySelector(".modal")) return;
       if (sessionStorage.getItem("pos-updated") === update) return;
       sessionStorage.setItem("pos-updated", update);
       location.reload();
@@ -212,6 +229,7 @@ function Lock() {
   const venue = useLink((s) => s.venue);
   const online = useLink((s) => s.online);
   const waiting = useLink((s) => s.waiting);
+  const fromGuests = useWaiting();
   const [forgot, setForgot] = useState(false);
   const signIn = useSession((s) => s.signIn);
   const [clocking, setClocking] = useState(false);
@@ -278,6 +296,11 @@ function Lock() {
             </button>
           )}
         </div>
+        {fromGuests > 0 && (
+          <div className="alert" role="status">
+            {fromGuests} from guests waiting
+          </div>
+        )}
         {venue && !online && (
           <div className="mute small" role="status">
             {waiting ? `Offline. ${plural(waiting, "change")} will be sent later.` : "Offline. The till still works."}
