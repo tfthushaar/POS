@@ -4,7 +4,7 @@ A till for restaurants, cafes and bars that anyone can pick up on their first sh
 
 Every screen does one job, in plain words. There are no icons to decode and no menus hidden inside menus. A new member of staff can take an order, send it to the kitchen and take payment without being shown how.
 
-**Try it:** [restaurant-pos.vercel.app](https://restaurant-pos.vercel.app). Sign in with a demo PIN: **1234** (manager), **1111** (server) or **0000** (kitchen). The demo is a small London bistro, partway through an evening, with tables seated, food cooking and bookings due.
+**Try it:** [restaurant-pos-lilac-gamma.vercel.app](https://restaurant-pos-lilac-gamma.vercel.app). Sign in with a demo PIN: **1234** (manager), **1111** (server) or **0000** (kitchen). The demo is a small London bistro, partway through an evening, with tables seated, food cooking and bookings due.
 
 ---
 
