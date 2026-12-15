@@ -21,7 +21,7 @@ const SCHEMA = [
     removed_at INTEGER
   )`,
   `CREATE INDEX IF NOT EXISTS devices_venue ON devices (venue)`,
-  // Everything that happened, in order. Never changed and never deleted, so it is also the record of who did what.
+  // Everything that happened, in order. Never changed. The oldest end goes after a month, once it is in the snapshot.
   `CREATE TABLE IF NOT EXISTS ops (
     venue TEXT NOT NULL,
     seq INTEGER NOT NULL,
@@ -96,13 +96,21 @@ export async function usedUp(key: string, max: number): Promise<boolean> {
 /** Counts a use of `key` and says whether it is still within `max` for this stretch of time. */
 export async function allow(key: string, max: number, windowMs: number): Promise<boolean> {
   const now = Date.now();
-  const r = await (await db()).execute({
-    sql: `INSERT INTO limits (key, count, until) VALUES (:key, 1, :until)
-          ON CONFLICT (key) DO UPDATE SET
-            count = CASE WHEN until <= :now THEN 1 ELSE count + 1 END,
-            until = CASE WHEN until <= :now THEN :until ELSE until END
-          RETURNING count`,
-    args: { key, now, until: now + windowMs },
-  });
+  const client = await db();
+  const [, r] = await client.batch(
+    [
+      // The keys hold internet addresses, which are not kept once they have served their purpose.
+      { sql: "DELETE FROM limits WHERE until < ?", args: [now] },
+      {
+        sql: `INSERT INTO limits (key, count, until) VALUES (:key, 1, :until)
+              ON CONFLICT (key) DO UPDATE SET
+                count = CASE WHEN until <= :now THEN 1 ELSE count + 1 END,
+                until = CASE WHEN until <= :now THEN :until ELSE until END
+              RETURNING count`,
+        args: { key, now, until: now + windowMs },
+      },
+    ],
+    "write",
+  );
   return Number(r.rows[0].count) <= max;
 }

@@ -3,6 +3,7 @@
 import { useEffect, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { create } from "zustand";
+import { now } from "@/lib/clock";
 import { amount, money } from "@/lib/money";
 import { clock, orderLabel, plural, TYPE_LABEL } from "@/lib/orders";
 import { usePos, useTicketClashes } from "@/lib/store";
@@ -44,7 +45,7 @@ export function Receipt({ order }: { order: Order }) {
   const t = computeTotals(order);
   const server = staff.find((x) => x.id === order.staffId)?.name ?? "";
   const paid = order.status === "paid";
-  const when = new Date(order.closedAt ?? Date.now());
+  const when = new Date(order.closedAt ?? now());
 
   return (
     <div className="receipt">

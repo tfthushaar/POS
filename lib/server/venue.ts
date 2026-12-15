@@ -2,6 +2,7 @@ import { createHash, randomBytes, randomInt } from "node:crypto";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { after } from "next/server";
 import { DATA_VERSION, migrate } from "../migrate";
+import { DEMO } from "../mode";
 import { apply, isRule, type Op } from "../rules";
 import type { Day, Order, PosData } from "../types";
 import { db } from "./db";
@@ -111,6 +112,7 @@ export async function createVenue(name: string, data: PosData, version: number, 
   const recovery = [spell(4), spell(4), spell(4), spell(4)].join("-");
   const now = Date.now();
   const client = await db();
+  if (DEMO) await clearDemos();
   await client.batch(
     [
       { sql: "INSERT INTO venues (id, name, recovery, created_at) VALUES (?, ?, ?, ?)", args: [venue, name.slice(0, 80), hash(recovery), now] },
@@ -119,6 +121,25 @@ export async function createVenue(name: string, data: PosData, version: number, 
     "write",
   );
   return { venue, recovery, ...(await addDevice(venue, deviceName)) };
+}
+
+/** On the public demo only: restaurants made while trying it out go once no device has opened them for a week. */
+export async function clearDemos() {
+  const client = await db();
+  const old = await client.execute({
+    sql: `SELECT id FROM venues v WHERE created_at < :before
+          AND NOT EXISTS (SELECT 1 FROM devices d WHERE d.venue = v.id AND d.removed_at IS NULL AND d.seen_at >= :before) LIMIT 20`,
+    args: { before: Date.now() - 7 * 86400_000 },
+  });
+  for (const { id } of old.rows) {
+    const venue = String(id);
+    await client.batch(
+      ["ops", "snapshots", "filed_days", "codes", "devices"].map((t) => ({ sql: `DELETE FROM ${t} WHERE venue = ?`, args: [venue] })).concat({ sql: "DELETE FROM venues WHERE id = ?", args: [venue] }),
+      "write",
+    );
+    standings.delete(venue);
+    saved.delete(venue);
+  }
 }
 
 const CODE_MS = 10 * 60_000;

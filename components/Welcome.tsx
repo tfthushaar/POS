@@ -239,7 +239,7 @@ export function Join({ code: given = "", onBack, warn }: { code?: string; onBack
   }
 
   return (
-    <Page title="Join your restaurant" sub="On a device that is already set up, open Setup, Devices and tap Link another device." onBack={onBack}>
+    <Page title="Join your restaurant" sub={given ? "Your code is filled in. Tap Join and this device is linked." : "On a device that is already set up, open Setup, Devices and tap Link another device."} onBack={onBack}>
       <form
         className="col"
         style={{ gap: 14 }}

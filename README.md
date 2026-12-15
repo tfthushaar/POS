@@ -4,7 +4,9 @@ A till for restaurants, cafes and bars that anyone can pick up on their first sh
 
 Every screen does one job, in plain words. There are no icons to decode and no menus hidden inside menus. A new member of staff can take an order, send it to the kitchen and take payment without being shown how.
 
-**Try it:** [restaurant-pos-lilac-gamma.vercel.app](https://restaurant-pos-lilac-gamma.vercel.app). Sign in with a demo PIN: **1234** (manager), **1111** (server) or **0000** (kitchen). The demo is a small London bistro, partway through an evening, with tables seated, food cooking and bookings due.
+**Try it:** [restaurant-pos-lilac-gamma.vercel.app](https://restaurant-pos-lilac-gamma.vercel.app). Sign in with a demo PIN: **1234** (manager), **1111** (server) or **0000** (kitchen), or open the **Customer** links beside them to order as a guest would on their own phone. The demo is a small London bistro, partway through an evening, with tables seated, food cooking, bookings due and guests ordering from their phones. **What to try**, at the top of the screen, takes you straight to each thing it can do.
+
+![The order screen: menu in the middle, the ticket for table 7 on the right with a nut allergy shown](docs/order.png)
 
 ---
 
@@ -24,6 +26,18 @@ Every screen does one job, in plain words. There are no icons to decode and no m
 - Write an allergy on the order ("nut allergy") and the till warns before adding any dish that contains it.
 - The warning stays visible on the ticket, the kitchen screen and the printed kitchen slip, however the dish was added.
 - The 14 allergens that UK law requires are recorded for each dish.
+
+### Guests order from their own phone
+
+- Guests scan the code on their table, choose, and send. The order is on the till, and the sound plays, within a second. There is nothing to install and no account to make.
+- The same for collection: put the code in the window or the link on your website, and the guest picks a time and follows the order until it is ready.
+- Staff check each order with one tap before it is cooked, or you can let orders go straight to the kitchen. An order with an allergy always waits for staff.
+- Guests can call someone over or ask for the bill.
+- Sold out on the till means sold out on the guest's phone, at once. Prices and choices are always the till's own.
+- Guests pay staff as they do now. There is no online payment yet.
+- Print a code for every table, or a poster for collection, from Setup.
+
+<img src="docs/guest.png" width="300" alt="The menu on a guest's phone, at table 5">
 
 ### The kitchen
 
@@ -81,9 +95,20 @@ One tap switches to settings for **India** (GST added on top and split into CGST
 ## Use it anywhere
 
 - **On a phone:** the whole till works on a phone screen. The ticket folds into a bar at the bottom and opens full screen when you need it.
-- **On a tablet or a computer:** at the counter, on a wall for the kitchen, or in the office for reports.
-- **Without internet:** everything is kept on the device, so service carries on if the connection drops. Install it from the browser to open it like an app.
-- **Several windows on one device** stay in step, for example the till and the kitchen screen side by side. Keeping several separate devices in step needs the server version, which is not part of this prototype yet.
+- **On a tablet or a computer:** at the counter, on a wall for the kitchen, or in the office for reports. Tablets work either way up.
+- **All of them together:** link as many as you like. A dish sent from a waiter's phone is on the kitchen screen in a blink, and two people can work on the same table without getting in each other's way.
+- **Without internet:** service carries on. Each device keeps taking orders and catches up by itself when the connection is back. Nothing is lost and nothing is counted twice.
+- Install it from the browser to open it like an app. New versions arrive by themselves, never in the middle of service.
+
+![The floor plan: which tables are free, seated, waiting for help or ready to pay](docs/tables.png)
+
+## Ready in five minutes
+
+1. Open the address on any device and answer four questions: the restaurant's name, yours with a PIN, how many tables, and the menu. Paste your menu from your website or a document and it is read for you, or start from an example.
+2. Write down the recovery code. It gets you back in if every device is lost.
+3. On the next device, scan the code the till shows you. That is all linking takes.
+
+A short list, "Get started", shows what is left to do and goes away when it is done.
 
 ## AI, only where it helps
 
@@ -96,13 +121,10 @@ Without AI, everything else works as normal and menu import still reads simple l
 
 ---
 
-## Setting it up
+## Putting it online
 
-For whoever hosts it.
+[GO-LIVE.md](GO-LIVE.md) has the steps for a real restaurant. None of them is programming.
 
-1. Requires Node.js 20 or later.
-2. `npm install`, then `npm run dev` and open `http://localhost:3000`. `npm run build` and `npm start` run the production build.
-3. To switch on the AI helpers, set `GROQ_API_KEY` on the server (see `.env.example`). `GROQ_MODEL` is optional and defaults to `openai/gpt-oss-120b`. The key stays on the server and is never sent to the browser.
-4. To reset the demo restaurant, go to Setup, This device, then Reset demo data.
+To work on the code: Node.js 20.9 or later, `npm install`, then `npm run dev` and open `http://localhost:3000`. `.env.example` explains the settings, all of them optional. `npm test` runs the checks.
 
 Built with Next.js and React.

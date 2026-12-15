@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 import { now } from "@/lib/clock";
+import { watchProblems } from "@/lib/problems";
 import { useDevice } from "@/lib/device";
 import { askVenue, openWelcome, start, useLink } from "@/lib/engine";
 import { DEMO } from "@/lib/mode";
@@ -47,6 +48,7 @@ export default function Shell({ children }: { children: ReactNode }) {
   const router = useRouter();
 
   useEffect(start, []);
+  useEffect(watchProblems, []);
 
   // Another window on this device changed how this device is set up.
   useEffect(() => {
@@ -226,6 +228,9 @@ function Lock() {
   const name = usePos((s) => s.settings.businessName);
   const locale = usePos((s) => s.settings.locale);
   const demo = usePos((s) => !!s.settings.demo);
+  // The demo also lets a visitor be the customer: a table to order from, and the collection page.
+  const guestTable = usePos((s) => (s.settings.guestTables ? s.tables[4] ?? s.tables[0] : undefined));
+  const guestCollection = usePos((s) => s.settings.guestCollection);
   const venue = useLink((s) => s.venue);
   const online = useLink((s) => s.online);
   const waiting = useLink((s) => s.waiting);
@@ -319,6 +324,23 @@ function Lock() {
                 <span className="num">{s.pin}</span>
               </div>
             ))}
+            {(guestTable || guestCollection) && (
+              <div className="between small">
+                <span>Customer</span>
+                <span className="row">
+                  {guestTable && (
+                    <a className="link" href={`/g/${venue ?? "here"}/${guestTable.id}`} target="_blank" rel="noreferrer">
+                      Table {guestTable.name}
+                    </a>
+                  )}
+                  {guestCollection && (
+                    <a className="link" href={`/g/${venue ?? "here"}`} target="_blank" rel="noreferrer">
+                      Collection
+                    </a>
+                  )}
+                </span>
+              </div>
+            )}
           </div>
         )}
         {demo && !venue && (

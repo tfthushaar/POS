@@ -799,6 +799,9 @@ export const rules = {
       const over = b.status !== "booked" && b.status !== "waiting";
       if (phone && over && samePhone(b.phone, phone)) Object.assign(b, { name: "Deleted guest", phone: "", note: "" });
     }
+    for (const g of s.guestOrders) {
+      if (phone && g.status !== "waiting" && samePhone(g.phone, phone)) Object.assign(g, { name: "", phone: "", allergy: "", note: "" });
+    }
   },
 
   /* bookings */

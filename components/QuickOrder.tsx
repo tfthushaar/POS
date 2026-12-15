@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { hearOrder, readOrder, useAi, warmAi } from "@/lib/ai";
 import { LIMITS, type OrderMenuItem, type ReadOrderRequest, type ReadOrderResult } from "@/lib/ai-types";
+import { now } from "@/lib/clock";
 import { clashes, clock, missingChoices, plural, TYPE_LABEL } from "@/lib/orders";
 import { usePos, type NewLine, type OrderPatch } from "@/lib/store";
 import type { Order } from "@/lib/types";
@@ -250,9 +251,9 @@ function join(a: string | undefined, b: string): string {
 function readyTime(hhmm: string): number | null {
   const m = /^(\d{2}):(\d{2})$/.exec(hhmm);
   if (!m) return null;
-  const d = new Date();
+  const d = new Date(now());
   d.setHours(Number(m[1]), Number(m[2]), 0, 0);
-  return d.getTime() < Date.now() - 30 * 60_000 ? null : d.getTime();
+  return d.getTime() < now() - 30 * 60_000 ? null : d.getTime();
 }
 
 /** Microphone recording, stopped by hand or after the time limit. Hands the recording to `done`. */
