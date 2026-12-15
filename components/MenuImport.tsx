@@ -1,7 +1,7 @@
 "use client";
 
-import { useState } from "react";
-import { askAi, useAi } from "@/lib/ai";
+import { useEffect, useState } from "react";
+import { askAi, useAi, warmAi } from "@/lib/ai";
 import { LIMITS, type ReadMenuRequest, type ReadMenuResult } from "@/lib/ai-types";
 import { currencyExponent, money } from "@/lib/money";
 import { parseMenuText } from "@/lib/menu-text";
@@ -26,6 +26,8 @@ export default function MenuImport({ onClose }: { onClose: () => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [read, setRead] = useState<Read | null>(null);
+  const [plain, setPlain] = useState(false);
+  useEffect(warmAi, []);
 
   async function readMenu() {
     const t = text.trim();
@@ -36,14 +38,12 @@ export default function MenuImport({ onClose }: { onClose: () => void }) {
       return;
     }
     setBusy(true);
-    try {
-      const body: ReadMenuRequest = { text: t.slice(0, LIMITS.menuText), stations };
-      show((await askAi<ReadMenuResult>("/api/ai/menu", body)).categories);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Something went wrong. Try again.");
-    } finally {
-      setBusy(false);
-    }
+    const body: ReadMenuRequest = { text: t.slice(0, LIMITS.menuText), stations };
+    // Never a dead end: if the AI cannot be reached, the text is read line by line on this device.
+    const r = await askAi<ReadMenuResult>("/api/ai/menu", body, 50_000).catch(() => ({ ...parseMenuText(t, stations), plain: true }));
+    setBusy(false);
+    setPlain(!!r.plain);
+    show(r.categories);
   }
 
   function show(cats: Read) {
@@ -77,6 +77,7 @@ export default function MenuImport({ onClose }: { onClose: () => void }) {
     return (
       <Modal title="Check the menu" sub={`${plural(read.length, "category", "categories")}, ${plural(count, "item")}. Remove anything that is not right.`} onClose={onClose} wide>
         <div className="note">
+          {plain && "Some of this was read without AI, so check names and prices. "}
           Allergens are only filled in where your menu text names them. Check every item in Setup, Menu before you serve it.
         </div>
         {read.map((c, ci) => (

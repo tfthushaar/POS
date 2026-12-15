@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { askAi, askTranscribe, useAi } from "@/lib/ai";
+import { hearOrder, readOrder, useAi, warmAi } from "@/lib/ai";
 import { LIMITS, type OrderMenuItem, type ReadOrderRequest, type ReadOrderResult } from "@/lib/ai-types";
 import { clashes, clock, missingChoices, plural, TYPE_LABEL } from "@/lib/orders";
 import { usePos, type NewLine, type OrderPatch } from "@/lib/store";
@@ -10,12 +10,11 @@ import { Modal } from "./ui";
 
 /**
  * Type, paste or say an order ("two fish and chips, one no peas, and a cola, collection at 7:30 for Dan")
- * and get ticket lines to check before they are added. Only shown when AI is switched on.
+ * and get ticket lines to check before they are added. Simple orders are read on this device at once, and
+ * so is everything when the AI cannot be reached. Speaking needs the AI to turn sound into words.
  */
 export default function QuickOrder(props: { order: Order | null; onAdd: (lines: NewLine[], meta: OrderPatch) => void }) {
-  const ai = useAi();
   const [open, setOpen] = useState(false);
-  if (!ai) return null;
   return (
     <>
       <button className="btn" onClick={() => setOpen(true)} title="Type, paste or say an order">
@@ -35,7 +34,7 @@ export default function QuickOrder(props: { order: Order | null; onAdd: (lines: 
   );
 }
 
-type Read = ReadOrderResult & { tableId: string | null; tableNote: string };
+type Read = ReadOrderResult & { tableId: string | null; tableNote: string; plain: boolean };
 
 function QuickOrderModal(props: { order: Order | null; onClose: () => void; onAdd: (lines: NewLine[], meta: OrderPatch) => void }) {
   const items = usePos((s) => s.items);
@@ -48,6 +47,8 @@ function QuickOrderModal(props: { order: Order | null; onClose: () => void; onAd
   const [busy, setBusy] = useState<"" | "reading" | "listening">("");
   const [error, setError] = useState("");
   const [read, setRead] = useState<Read | null>(null);
+  const ai = useAi();
+  useEffect(warmAi, []);
   const rec = useRec((blob) => void heard(blob), setError);
 
   const menu = useMemo<OrderMenuItem[]>(
@@ -67,56 +68,52 @@ function QuickOrderModal(props: { order: Order | null; onClose: () => void; onAd
   // A fresh ticket can take its order type, table and guests from what was read; an order already going cannot.
   const fresh = !props.order || props.order.lines.length === 0;
 
+  function request(value: string): ReadOrderRequest {
+    const now = new Date();
+    return {
+      text: value.trim().slice(0, LIMITS.orderText),
+      now: `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`,
+      menu,
+      tables: tables.map((x) => x.name),
+    };
+  }
+
   async function readText(value: string) {
-    const t = value.trim();
-    if (!t) return;
-    setBusy("reading");
+    if (!value.trim()) return;
     setError("");
-    try {
-      const now = new Date();
-      const body: ReadOrderRequest = {
-        text: t.slice(0, LIMITS.orderText),
-        now: `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`,
-        menu,
-        tables: tables.map((x) => x.name),
-      };
-      const r = await askAi<ReadOrderResult>("/api/ai/order", body);
-      let tableId: string | null = null;
-      let tableNote = "";
-      if (r.table && fresh) {
-        const want = r.table.toLowerCase().replace(/^table\s*/, "");
-        const t = tables.find((x) => x.name.toLowerCase() === want);
-        const taken = t && orders.some((o) => o.status === "open" && o.tableId === t.id && o.id !== props.order?.id);
-        if (!t) tableNote = `There is no table ${r.table}.`;
-        else if (taken) tableNote = `Table ${t.name} already has an order, so this is not seated there.`;
-        else tableId = t.id;
-      }
-      setRead({ ...r, tableId, tableNote });
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Something went wrong. Try again.");
-    } finally {
-      setBusy("");
+    setBusy("reading");
+    const r = await readOrder(request(value), ai);
+    setBusy("");
+    show(r.order, r.plain);
+  }
+
+  function show(r: ReadOrderResult, plain: boolean) {
+    let tableId: string | null = null;
+    let tableNote = "";
+    if (r.table && fresh) {
+      const want = r.table.toLowerCase().replace(/^table\s*/, "");
+      const t = tables.find((x) => x.name.toLowerCase() === want);
+      const taken = t && orders.some((o) => o.status === "open" && o.tableId === t.id && o.id !== props.order?.id);
+      if (!t) tableNote = `There is no table ${r.table}.`;
+      else if (taken) tableNote = `Table ${t.name} already has an order, so this is not seated there.`;
+      else tableId = t.id;
     }
+    setRead({ ...r, tableId, tableNote, plain });
   }
 
   async function heard(blob: Blob) {
-    setBusy("listening");
     setError("");
+    setBusy("listening");
     try {
-      const prompt = items.map((i) => i.name).join(", ").slice(0, 600);
-      const said = await askTranscribe(blob, prompt, locale.slice(0, 2).toLowerCase());
-      if (!said) {
-        setError("Nothing was heard. Try again a little closer to the microphone.");
-        setBusy("");
-        return;
-      }
-      const next = text.trim() ? `${text.trim()} ${said}` : said;
-      setText(next);
+      const r = await hearOrder(blob, request(text), locale.slice(0, 2).toLowerCase());
       setBusy("");
-      await readText(next);
+      if (!r.heard) return setError("Nothing was heard. Try again a little closer to the microphone.");
+      setText(r.text);
+      if (r.order) show(r.order, false);
+      else await readText(r.text);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Something went wrong. Try again.");
       setBusy("");
+      setError(`${e instanceof Error ? e.message : "Something went wrong."} Type the order instead.`);
     }
   }
 
@@ -162,7 +159,8 @@ function QuickOrderModal(props: { order: Order | null; onClose: () => void; onAd
 
     return (
       <Modal title="Check the order" sub="Remove anything that is not right, then add it to the ticket." onClose={props.onClose}>
-        {read.allergy && <div className="alert">Allergy: {read.allergy}</div>}
+        {read.plain && <div className="note">Read without AI. Check it against what was ordered.</div>}
+        {read.allergy && <div className="alert">Allergy: {read.allergy.replace(/\s*allerg(y|ies)$/i, "")}</div>}
         {read.lines.length > 0 ? (
           <div className="col" style={{ gap: 0 }}>
             {read.lines.map((l, i) => {
@@ -230,7 +228,7 @@ function QuickOrderModal(props: { order: Order | null; onClose: () => void; onAd
       />
       {error && <div className="note">{error}</div>}
       <div className="row">
-        {rec.supported && (
+        {rec.supported && ai && (
           <button className={`btn lg${rec.on ? " primary" : ""}`} disabled={!!busy} onClick={() => (rec.on ? rec.stop() : void rec.start())}>
             {rec.on ? `Stop, ${rec.secs}s` : "Speak"}
           </button>

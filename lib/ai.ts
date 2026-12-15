@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import type { ReadOrderRequest, ReadOrderResult, SpokenOrderResult } from "./ai-types";
+import { readOrderText } from "./order-text";
 
 // Browser side of the AI helpers. They are only shown when the server says AI is switched on.
 
@@ -30,26 +32,45 @@ export function useAi(): boolean {
   return on;
 }
 
-async function answer<T>(res: Response): Promise<T> {
+/** Called when a screen that uses AI opens, so the connection is ready before the first question. */
+export function warmAi() {
+  void aiStatus().then((on) => {
+    if (on) void fetch("/api/ai/status?warm", { cache: "no-store" }).catch(() => {});
+  });
+}
+
+async function post<T>(path: string, init: RequestInit, timeoutMs: number): Promise<T> {
+  const res = await fetch(path, { method: "POST", signal: AbortSignal.timeout(timeoutMs), ...init }).catch((e: unknown) => {
+    throw new Error(e instanceof Error && e.name === "TimeoutError" ? "That took too long." : "No internet connection.");
+  });
   const data = (await res.json().catch(() => ({}))) as T & { error?: string };
   if (!res.ok) throw new Error(data.error || "Something went wrong. Try again.");
   return data;
 }
 
-function offline(): never {
-  throw new Error("No internet connection. This needs to be online.");
+export function askAi<T>(path: string, body: unknown, timeoutMs: number): Promise<T> {
+  return post<T>(path, { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }, timeoutMs);
 }
 
-export async function askAi<T>(path: string, body: unknown): Promise<T> {
-  const res = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).catch(offline);
-  return answer<T>(res);
+/** Reads an order: at once on this device when every word is understood, otherwise with AI. */
+export async function readOrder(body: ReadOrderRequest, ai: boolean): Promise<{ order: ReadOrderResult; plain: boolean }> {
+  const here = readOrderText(body);
+  if (here.sure) return { order: here.result, plain: false };
+  if (ai) {
+    try {
+      return { order: await askAi<ReadOrderResult>("/api/ai/order", body, 10_000), plain: false };
+    } catch {
+      // The AI could not be reached. What this device read is still worth checking by eye.
+    }
+  }
+  return { order: here.result, plain: true };
 }
 
-export async function askTranscribe(audio: Blob, prompt: string, language: string): Promise<string> {
+/** Sends a recording. Only the hearing needs the AI: the words heard are then read like a typed order. */
+export async function hearOrder(audio: Blob, body: ReadOrderRequest, language: string): Promise<SpokenOrderResult> {
   const form = new FormData();
   form.append("audio", audio);
-  form.append("prompt", prompt);
+  form.append("order", JSON.stringify(body));
   form.append("language", language);
-  const res = await fetch("/api/ai/transcribe", { method: "POST", body: form }).catch(offline);
-  return (await answer<{ text: string }>(res)).text;
+  return post<SpokenOrderResult>("/api/ai/order", { body: form }, 25_000);
 }

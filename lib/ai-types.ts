@@ -37,6 +37,13 @@ export interface ReadOrderResult {
   note: string;
 }
 
+/** What comes back for a recording: the words heard, and the order if they could be read. */
+export interface SpokenOrderResult {
+  heard: string;
+  text: string; // what was typed before, with the words heard added
+  order: ReadOrderResult | null;
+}
+
 export interface ReadMenuRequest {
   text: string;
   stations: string[];
@@ -49,6 +56,7 @@ export interface ReadMenuResult {
     course: number;
     items: { name: string; price: number; allergens: Allergen[] }[]; // price in the menu's own units, e.g. 12.5
   }[];
+  plain?: boolean; // some of it was read without AI
 }
 
 export const LIMITS = {
