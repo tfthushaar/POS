@@ -1,0 +1,255 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+import { useMemo, useState } from "react";
+import { money, toMajorInput, toMinor } from "@/lib/money";
+import { clock, orderLabel } from "@/lib/orders";
+import { useMe, useSession } from "@/lib/session";
+import { usePos } from "@/lib/store";
+import { computeTotals, lineGross } from "@/lib/totals";
+import type { Order, PayMethod } from "@/lib/types";
+import { approve } from "./Approval";
+import { printNode, Receipt } from "./Print";
+import { Modal, Seg, toast } from "./ui";
+
+type Filter = "open" | "paid" | "void" | "all";
+const METHOD: Record<PayMethod, string> = { card: "Card", cash: "Cash", upi: "UPI", other: "Other" };
+
+export default function OrdersList() {
+  const orders = usePos((s) => s.orders);
+  const tables = usePos((s) => s.tables);
+  const staff = usePos((s) => s.staff);
+  const currentDayId = usePos((s) => s.currentDayId);
+  const locale = usePos((s) => s.settings.locale);
+  const [filter, setFilter] = useState<Filter>("all");
+  const [today, setToday] = useState(true);
+  const [q, setQ] = useState("");
+  const [openId, setOpenId] = useState<string | null>(null);
+
+  const list = useMemo(() => {
+    const term = q.trim().toLowerCase();
+    return orders
+      .filter((o) => (!today || o.dayId === currentDayId) && o.lines.length > 0)
+      .filter((o) => filter === "all" || o.status === filter)
+      .filter((o) => {
+        if (!term) return true;
+        const hay = `${o.number} ${orderLabel(o, tables)} ${o.customer.name} ${o.customer.phone}`.toLowerCase();
+        return hay.includes(term);
+      })
+      .sort((a, b) => b.createdAt - a.createdAt);
+  }, [orders, tables, filter, today, q, currentDayId]);
+
+  const selected = orders.find((o) => o.id === openId) ?? null;
+
+  return (
+    <div className="page">
+      <div className="page-head">
+        <h1 className="h1">Orders</h1>
+        <div className="row wrap">
+          <input className="input" placeholder="Number, name, table, phone" value={q} onChange={(e) => setQ(e.target.value)} style={{ width: 240 }} />
+          <Seg<Filter>
+            value={filter}
+            onChange={setFilter}
+            options={[
+              { value: "all", label: "All" },
+              { value: "open", label: "Open" },
+              { value: "paid", label: "Paid" },
+              { value: "void", label: "Void" },
+            ]}
+          />
+          <Seg<string> value={today ? "today" : "every"} onChange={(v) => setToday(v === "today")} options={[{ value: "today", label: "Today" }, { value: "every", label: "All days" }]} />
+        </div>
+      </div>
+
+      {list.length === 0 ? (
+        <div className="empty">No orders here.</div>
+      ) : (
+        <table className="data">
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Time</th>
+              <th>Where</th>
+              <th>Server</th>
+              <th className="right">Items</th>
+              <th className="right">Total</th>
+              <th>Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            {list.map((o) => {
+              const t = computeTotals(o);
+              const items = o.lines.filter((l) => !l.voided).reduce((s, l) => s + l.qty, 0);
+              return (
+                <tr key={o.id} className="click" onClick={() => setOpenId(o.id)}>
+                  <td className="num">{o.number}</td>
+                  <td className="num mute">{clock(o.createdAt, locale)}</td>
+                  <td>{orderLabel(o, tables)}</td>
+                  <td className="mute">{staff.find((s) => s.id === o.staffId)?.name}</td>
+                  <td className="right num">{items}</td>
+                  <td className="right num">{money(t.total, { currency: o.pricing.currency, locale: o.pricing.locale })}</td>
+                  <td>
+                    <StatusTag o={o} />
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      )}
+
+      {selected && <OrderDetail order={selected} onClose={() => setOpenId(null)} />}
+    </div>
+  );
+}
+
+function StatusTag({ o }: { o: Order }) {
+  if (o.status === "open") return <span className="tag inv">Open</span>;
+  if (o.status === "void") return <span className="tag">Void</span>;
+  const methods = [...new Set(o.payments.map((p) => METHOD[p.method]))].join(" + ");
+  return (
+    <span className="row" style={{ gap: 6 }}>
+      <span className="tag">Paid</span>
+      <span className="mute small">{methods}</span>
+      {o.refunds.length > 0 && <span className="tag">Refunded</span>}
+    </span>
+  );
+}
+
+function OrderDetail({ order, onClose }: { order: Order; onClose: () => void }) {
+  const tables = usePos((s) => s.tables);
+  const staff = usePos((s) => s.staff);
+  const me = useMe()!;
+  const setOrder = useSession((s) => s.setOrder);
+  const router = useRouter();
+  const [refunding, setRefunding] = useState(false);
+  const fmt = { currency: order.pricing.currency, locale: order.pricing.locale };
+  const m = (n: number) => money(n, fmt);
+  const t = computeTotals(order);
+  const who = (id: string | null) => staff.find((s) => s.id === id)?.name ?? "";
+  const refundable = t.paid + t.tip - t.refunded;
+
+  return (
+    <Modal title={`${orderLabel(order, tables)} · #${order.number}`} sub={`${new Date(order.createdAt).toLocaleString(fmt.locale)} · ${who(order.staffId)}`} onClose={onClose} wide>
+      {order.allergy && <div className="alert">Allergy: {order.allergy}</div>}
+      <div className="kv">
+        {order.lines.map((l) => (
+          <div key={l.id} className={l.voided ? "sub" : ""}>
+            <span>
+              <span className="num">{l.qty}</span> {l.voided ? <s>{l.name}</s> : l.name}
+              {l.mods.length > 0 && <span className="mute small"> · {l.mods.map((x) => x.name).join(", ")}</span>}
+              {l.voided && <span className="mute small"> · void: {l.voided.reason}</span>}
+              {l.comp && <span className="mute small"> · comp: {l.comp.reason}</span>}
+            </span>
+            <span className="num">{l.voided || l.comp ? "-" : m(lineGross(l))}</span>
+          </div>
+        ))}
+        {t.discount > 0 && (
+          <div className="sub">
+            <span>Discount · {order.discount?.reason}</span>
+            <span className="num">-{m(t.discount)}</span>
+          </div>
+        )}
+        {t.service > 0 && (
+          <div className="sub">
+            <span>{order.pricing.serviceLabel}</span>
+            <span className="num">{m(t.service)}</span>
+          </div>
+        )}
+        {t.taxRows.map((r) => (
+          <div className="sub" key={r.rate}>
+            <span>{order.pricing.taxInclusive ? "incl. " : ""}{order.pricing.taxLabel} {r.rate}%</span>
+            <span className="num">{m(r.tax)}</span>
+          </div>
+        ))}
+        <div className="total">
+          <span>Total</span>
+          <span className="num">{m(t.total)}</span>
+        </div>
+        {order.payments.map((p) => (
+          <div key={p.id} className="sub">
+            <span>{METHOD[p.method]} · {clock(p.at, fmt.locale)} · {who(p.by)}{p.tip ? ` · tip ${m(p.tip)}` : ""}</span>
+            <span className="num">{m(p.amount + p.tip)}</span>
+          </div>
+        ))}
+        {order.refunds.map((r) => (
+          <div key={r.id} className="sub">
+            <span>Refund · {METHOD[r.method]} · {r.reason} · approved by {who(r.approvedBy)}</span>
+            <span className="num">-{m(r.amount)}</span>
+          </div>
+        ))}
+        {order.voidInfo && (
+          <div className="sub">
+            <span>Voided · {order.voidInfo.reason} · approved by {who(order.voidInfo.approvedBy)}</span>
+            <span />
+          </div>
+        )}
+      </div>
+      <div className="row wrap">
+        {order.status === "open" && (
+          <button
+            className="btn primary"
+            onClick={() => {
+              setOrder(order.id);
+              router.push("/order");
+            }}
+          >
+            Open on the till
+          </button>
+        )}
+        <button className="btn" onClick={() => printNode(<Receipt order={order} />)}>
+          {order.status === "paid" ? "Print receipt" : "Print bill"}
+        </button>
+        {order.status === "paid" && refundable > 0 && (
+          <button className="btn" onClick={() => setRefunding(true)}>
+            Refund
+          </button>
+        )}
+      </div>
+      {refunding && (
+        <RefundModal
+          order={order}
+          max={refundable}
+          onClose={() => setRefunding(false)}
+          onDone={async (amount, method, reason) => {
+            const ok = await approve({ title: `Refund ${m(amount)}`, detail: `Order #${order.number} · ${reason}`, reasons: [], needManager: true, me });
+            if (!ok) return;
+            usePos.getState().refund(order.id, { amount, method, reason, by: me.id, approvedBy: ok.approvedBy });
+            setRefunding(false);
+            toast(`Refunded ${m(amount)}`);
+          }}
+        />
+      )}
+    </Modal>
+  );
+}
+
+function RefundModal(props: {
+  order: Order;
+  max: number;
+  onClose: () => void;
+  onDone: (amount: number, method: PayMethod, reason: string) => void;
+}) {
+  const currency = props.order.pricing.currency;
+  const [value, setValue] = useState(toMajorInput(props.max, currency));
+  const [method, setMethod] = useState<PayMethod>(props.order.payments[0]?.method ?? "card");
+  const [reason, setReason] = useState("Quality issue");
+  const amount = toMinor(value, currency) ?? 0;
+  const fmt = { currency, locale: props.order.pricing.locale };
+  return (
+    <Modal title="Refund" sub={`Up to ${money(props.max, fmt)}`} onClose={props.onClose}>
+      <input className="input num" inputMode="decimal" value={value} onChange={(e) => setValue(e.target.value)} style={{ height: 48, fontSize: 18 }} />
+      <Seg<PayMethod> block value={method} onChange={setMethod} options={[...new Set(props.order.payments.map((p) => p.method))].map((x) => ({ value: x, label: METHOD[x] }))} />
+      <div className="choices">
+        {["Quality issue", "Wrong order", "Overcharged", "Guest complaint", "Other"].map((r) => (
+          <button key={r} type="button" className={`choice${reason === r ? " on" : ""}`} onClick={() => setReason(r)}>
+            {r}
+          </button>
+        ))}
+      </div>
+      <button className="btn primary lg" disabled={amount <= 0 || amount > props.max} onClick={() => props.onDone(amount, method, reason)}>
+        Refund {money(amount, fmt)}
+      </button>
+    </Modal>
+  );
+}
