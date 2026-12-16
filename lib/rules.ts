@@ -1,6 +1,7 @@
 import { current, isDraft, produce } from "immer";
 import { rescale } from "./money";
-import { courseToFire, makeLine, missingChoices, modsFor, orderLabel, pricingFrom, sameLine, samePhone, seated, soldOut, ticketsFor } from "./orders";
+import { pickUp } from "./demo";
+import { courseToFire, makeLine, missingChoices, modsFor, orderLabel, pricingFrom, sameLine, samePhone, seated, soldOut, takenTables, ticketsFor } from "./orders";
 import { regionByCode } from "./regions";
 import { computeTotals } from "./totals";
 import type {
@@ -814,7 +815,7 @@ export const rules = {
   },
 
   deleteTable(s: PosData, _x: Ctx, id: string): void {
-    if (atTable(s, id)) return;
+    if (takenTables(s.orders, s.guestOrders).has(id)) return;
     s.tables = s.tables.filter((t) => t.id !== id);
     for (const b of s.bookings) if (b.tableId === id) b.tableId = null;
     s.guestCalls = s.guestCalls.filter((c) => c.tableId !== id);
@@ -937,6 +938,13 @@ export const rules = {
 
   answerCall(s: PosData, _x: Ctx, id: string): void {
     s.guestCalls = s.guestCalls.filter((c) => c.id !== id);
+  },
+
+  /** Only for the made-up restaurant: its evening waits while nobody is there. Doing it twice changes nothing more. */
+  pickUp(s: PosData, x: Ctx): void {
+    const was = plain(s);
+    const next = was.settings.demo ? pickUp(was, x.now) : was;
+    if (next !== was) Object.assign(s, next);
   },
 
   /* settings */

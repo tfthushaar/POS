@@ -4,7 +4,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useState, type KeyboardEvent } from "react";
 import { money } from "@/lib/money";
 import { dayOf, daysOn, hhmm, now as timeNow, timeIn } from "@/lib/clock";
-import { clock, elapsedMin, plural, samePhone, uid } from "@/lib/orders";
+import { askedFor, clock, elapsedMin, lasted, plural, samePhone, sentFrom, takenTables, uid } from "@/lib/orders";
 import { useMe, useNow, useSession } from "@/lib/session";
 import { useCurrentDay, usePos } from "@/lib/store";
 import { computeTotals } from "@/lib/totals";
@@ -30,13 +30,14 @@ export default function Tables() {
   const bookings = usePos((s) => s.bookings);
   const tables = usePos((s) => s.tables);
   const orders = usePos((s) => s.orders);
+  const guestOrders = usePos((s) => s.guestOrders);
   const now = useNow(30_000);
   const today = dayOf(now);
   const upcoming = bookings.filter((b) => (b.status === "booked" && dayOf(b.at) === today) || b.status === "waiting").length;
   const seated = orders.filter((o) => o.status === "open" && o.tableId);
   const use = (
     <span className="mute">
-      {new Set(seated.map((o) => o.tableId)).size} of {plural(tables.length, "table")} in use
+      {takenTables(orders, guestOrders).size} of {plural(tables.length, "table")} in use
       {!phone && ` · ${plural(seated.reduce((n, o) => n + o.guests, 0), "guest")}`}
     </span>
   );
@@ -99,10 +100,13 @@ function Floor({ now }: { now: number }) {
   const [seat, setSeat] = useState<Table | null>(null);
   const asked = usePos((s) => s.guestOrders);
   const calls = usePos((s) => s.guestCalls);
+  const items = usePos((s) => s.items);
+  const groups = usePos((s) => s.modifierGroups);
+  const settings = usePos((s) => s.settings);
 
   /** What guests at a table want from the team right now, most pressing first. */
   const wants = (tableId: string) =>
-    asked.some((g) => g.status === "waiting" && g.tableId === tableId)
+    sentFrom(tableId, asked).length
       ? "New order"
       : calls.some((c) => c.tableId === tableId && c.kind === "help")
         ? "Needs help"
@@ -112,8 +116,8 @@ function Floor({ now }: { now: number }) {
 
   /** Opening a table that asked for someone answers it. Returns true when there is an order to check first. */
   function attend(tableId: string): boolean {
-    if (asked.some((g) => g.status === "waiting" && g.tableId === tableId)) {
-      openInbox();
+    if (sentFrom(tableId, asked).length) {
+      openInbox(tableId);
       return true;
     }
     for (const c of calls) if (c.tableId === tableId && c.kind === "help") usePos.getState().answerCall(c.id);
@@ -136,6 +140,26 @@ function Floor({ now }: { now: number }) {
           const o = byTable.get(t.id);
           const b = nextBooking(t.id);
           const want = wants(t.id);
+          const sent = sentFrom(t.id, asked);
+          if (!o && sent.length) {
+            // Guests who sat down and ordered by themselves. They have no bill until someone takes the order.
+            const rows = sent.flatMap((g) => askedFor(g, items, groups));
+            return (
+              <button key={t.id} type="button" className="table busy" onClick={() => openInbox(t.id)}>
+                <div className="between" style={{ alignItems: "flex-start" }}>
+                  <span className="t-name">{t.name}</span>
+                  <span className="num small">{lasted(elapsedMin(sent[0].at, now))}</span>
+                </div>
+                <div className="col tight">
+                  <span className="t-want">{want}</span>
+                  <div className="between small t-foot">
+                    <span className="mute">{plural(rows.reduce((n, r) => n + r.l.qty, 0), "item")}</span>
+                    <span className="num">{money(rows.reduce((n, r) => n + r.price, 0), settings)}</span>
+                  </div>
+                </div>
+              </button>
+            );
+          }
           if (!o) {
             return (
               <button key={t.id} type="button" className={`table${want ? " asks" : ""}`} onClick={() => (!day ? toast("Start the day on the Order screen first") : attend(t.id) || setSeat(t))}>
@@ -146,7 +170,7 @@ function Floor({ now }: { now: number }) {
                   <span className="mute small">
                     {b ? `for ${b.size} · ` : ""}
                     {plural(t.seats, "seat")}
-                    {b ? "" : " · free"}
+                    {b || want ? "" : " · free"}
                   </span>
                 </div>
               </button>
@@ -173,7 +197,7 @@ function Floor({ now }: { now: number }) {
             <button key={t.id} type="button" className={`table ${o.billPrintedAt ? "bill" : "busy"}`} onClick={() => attend(t.id) || openOrder(o.id)}>
               <div className="between" style={{ alignItems: "flex-start" }}>
                 <span className="t-name">{t.name}</span>
-                <span className="num small">{elapsedMin(o.createdAt, now)} min</span>
+                <span className="num small">{lasted(elapsedMin(o.createdAt, now))}</span>
               </div>
               <div className="col tight">
                 {want ? <span className="t-want">{want}</span> : <span className={`small ${readyAt.length && !o.billPrintedAt ? "strong" : ""}`}>{status}</span>}
@@ -332,7 +356,7 @@ function Bookings({ now }: { now: number }) {
                   const over = !!b.quoteMin && waited > b.quoteMin;
                   return (
                     <div key={b.id} className="list-row" {...pressable(() => setEdit(b))}>
-                      <span className="num strong">{waited} min</span>
+                      <span className="num strong">{lasted(waited)}</span>
                       <span style={{ minWidth: 0 }}>
                         <span className="strong">{b.name || "Walk-in"}</span>
                         <span className="row-note">
@@ -435,7 +459,7 @@ function Bookings({ now }: { now: number }) {
 function PickTable({ booking, onClose, onPick }: { booking: Booking; onClose: () => void; onPick: (tableId: string) => void }) {
   const tables = usePos((s) => s.tables);
   const orders = usePos((s) => s.orders);
-  const busy = new Set(orders.filter((o) => o.status === "open" && o.tableId).map((o) => o.tableId!));
+  const busy = takenTables(orders, usePos((s) => s.guestOrders));
   const free = tables.filter((t) => !busy.has(t.id));
   const fits = free.filter((t) => t.seats >= booking.size);
   return (

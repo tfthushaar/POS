@@ -1,16 +1,4 @@
-import type {
-  Category,
-  Item,
-  LineMod,
-  ModifierGroup,
-  Order,
-  OrderLine,
-  OrderType,
-  Pricing,
-  Settings,
-  Table,
-  Ticket,
-} from "./types";
+import type { Category, GuestOrder, Item, LineMod, ModifierGroup, Order, OrderLine, OrderType, Pricing, Settings, Table, Ticket } from "./types";
 
 const ALPHABET = "abcdefghijkmnpqrstuvwxyz23456789";
 
@@ -278,6 +266,31 @@ export function plural(n: number, one: string, many = one + "s"): string {
 
 export function elapsedMin(from: number, now: number): number {
   return Math.max(0, Math.floor((now - from) / 60000));
+}
+
+/** An order a guest sent from table that nobody has answered yet. */
+export const sentFrom = (tableId: string, guestOrders: GuestOrder[]) => guestOrders.filter((g) => g.status === "waiting" && g.tableId === tableId);
+
+/** Tables with people at them: an open bill, or an order sent from a phone that is still to be answered. */
+export function takenTables(orders: Order[], guestOrders: GuestOrder[]): Set<string> {
+  const taken = new Set<string>();
+  for (const o of orders) if (o.status === "open" && o.tableId) taken.add(o.tableId);
+  for (const g of guestOrders) if (g.status === "waiting" && g.tableId) taken.add(g.tableId);
+  return taken;
+}
+
+/** What a guest asked for, with today's names and prices. A dish that has since left the menu has no item. */
+export function askedFor(g: Pick<GuestOrder, "lines">, items: Item[], groups: ModifierGroup[]) {
+  return g.lines.map((l) => {
+    const item = items.find((i) => i.id === l.itemId);
+    const mods = item ? modsFor(item, groups, l.optionIds) : [];
+    return { l, item, mods, price: item ? (item.price + mods.reduce((s, x) => s + x.price, 0)) * l.qty : 0 };
+  });
+}
+
+/** How long something has taken, short enough for a table on a phone: "38 min", "1h 15m". */
+export function lasted(min: number): string {
+  return min < 60 ? `${min} min` : `${Math.floor(min / 60)}h ${min % 60}m`;
 }
 
 export function clock(ts: number, locale: string): string {

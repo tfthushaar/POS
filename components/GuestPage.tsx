@@ -190,7 +190,7 @@ export default function GuestPage({ venue, tableId, initial }: { venue: string; 
 
       {!view.ordering && <div className="note guest-pad">{view.why}</div>}
 
-      <Progress view={view} sent={kept.sent} onBill={() => void call("bill")} onAgain={view.ordering ? again : undefined} onClear={(id) => keep({ sent: kept.sent.filter((s) => s.id !== id) })} />
+      <Progress here={here} view={view} sent={kept.sent} onBill={() => void call("bill")} onAgain={view.ordering ? again : undefined} onClear={(id) => keep({ sent: kept.sent.filter((s) => s.id !== id) })} />
 
       {/* With room beside the menu its parts stay in view. On a phone one button holds them. */}
       {view.categories.length > 1 && (
@@ -354,7 +354,7 @@ const SAYS: Record<GuestProgress["status"], { table: string; collect: string }> 
   cancelled: { table: "Cancelled. Ask a member of staff.", collect: "Cancelled. Please call the restaurant." },
 };
 
-function Progress({ view, sent, onBill, onAgain, onClear }: { view: GuestView; sent: Sent[]; onBill: () => void; onAgain?: (lines: Line[]) => void; onClear: (id: string) => void }) {
+function Progress({ view, here, sent, onBill, onAgain, onClear }: { view: GuestView; here: boolean; sent: Sent[]; onBill: () => void; onAgain?: (lines: Line[]) => void; onClear: (id: string) => void }) {
   const mine = sent.flatMap((s) => {
     const at = view.orders.find((o) => o.id === s.id);
     return at ? [{ ...at, what: s.what, lines: s.lines }] : [];
@@ -392,6 +392,9 @@ function Progress({ view, sent, onBill, onAgain, onClear }: { view: GuestView; s
           </div>
         );
       })}
+      {here && view.demo && mine.some((o) => o.status === "waiting") && (
+        <div className="mute small">It went to the till in this browser. Is your till on another device? Tap Customer there and scan the code with this one.</div>
+      )}
       {bill && (
         <button type="button" className="btn lg" disabled={view.calls.includes("bill")} onClick={onBill}>
           {view.calls.includes("bill") ? "You have asked for the bill" : "Ask for the bill"}

@@ -8,6 +8,13 @@ import type { Guest } from "./guest-source";
 // The guest's page when it is opened on the till itself, to see what guests see. It works on the data in
 // this browser, with the same view and the same checks as the server uses for real guests.
 
+/** The table a customer sits down at: a free one, number 5 if it can be. */
+export function customerTable(): string | null {
+  const { tables, orders } = getData();
+  const free = tables.filter((t) => !orders.some((o) => o.status === "open" && o.tableId === t.id));
+  return (free.find((t) => t.name === "5") ?? free[0] ?? tables[0])?.id ?? null;
+}
+
 export function openHere(tableId: string | null, ids: () => string[], show: (v: GuestView | null) => void): Guest {
   const look = () => {
     const { stage, venue } = useLink.getState();

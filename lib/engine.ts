@@ -4,7 +4,7 @@ import { create } from "zustand";
 import { now, setServerTime } from "./clock";
 import { dropCopy, readCopy, writeCopy } from "./idb";
 import { DATA_VERSION, migrate } from "./migrate";
-import { DEMO } from "./mode";
+import { DEMO, DEMO_IDLE_MS } from "./mode";
 import { uid } from "./orders";
 import { apply, type Op, type RuleArgs, type RuleName, type RuleResult } from "./rules";
 import { createSeed } from "./seed";
@@ -270,6 +270,7 @@ export function dispatch<K extends RuleName>(kind: K, args: RuleArgs<K>): RuleRe
       sendSoon = setTimeout(() => void send(), 15);
       show(state);
     } else {
+      meanwhile?.push(op);
       show(state);
       saveAlone();
     }
@@ -347,6 +348,7 @@ async function begin() {
   if (mine && !staleDemo(mine)) {
     show(mine);
     saveAlone(); // data from an older version is stored in its new form
+    dispatch("pickUp", []);
     return say({ stage: "ready" });
   }
   // Nothing stored. Browsers sometimes clear a site's storage while keeping its cookies: if the server still
@@ -363,7 +365,16 @@ async function begin() {
 
 /** Also for a demo left open: checked now and then, not only when the page loads. */
 function watchDemo() {
-  if (DEMO) setInterval(() => useLink.getState().stage === "ready" && !useLink.getState().venue && staleDemo(data) && location.reload(), 5 * 60_000);
+  let touched = Date.now();
+  for (const e of ["pointerdown", "keydown"]) window.addEventListener(e, () => (touched = Date.now()), { capture: true, passive: true });
+  const look = () => {
+    if (useLink.getState().stage !== "ready" || document.hidden) return;
+    if (!useLink.getState().venue && staleDemo(data)) return location.reload();
+    // Never under the eyes of someone using it.
+    if (data.settings.demo && Date.now() - touched > DEMO_IDLE_MS) dispatch("pickUp", []);
+  };
+  setInterval(look, 60_000);
+  document.addEventListener("visibilitychange", look);
 }
 
 async function beginLinked(venue: string) {
@@ -393,6 +404,7 @@ async function beginLinked(venue: string) {
       }
     }
   }
+  if (data.settings.demo) dispatch("pickUp", []);
   void send();
   void listen();
 }
@@ -451,17 +463,33 @@ export function deviceName(): string {
   return `${app} on ${os}`;
 }
 
+/** What is done here while the server is still taking the restaurant in. It has to follow, or only this device has it. */
+let meanwhile: Op[] | null = null;
+let sharing: Promise<string> | null = null;
+
 /** Puts this device's data on the server so others can join. Returns the recovery code, shown once. */
-export async function shareVenue(): Promise<string> {
-  const r = await askVenue<{ venue: string; recovery: string }>({ do: "create", name: data.settings.businessName, device: deviceName(), data, version: DATA_VERSION });
-  shared = data;
+export function shareVenue(): Promise<string> {
+  sharing ??= share().finally(() => {
+    sharing = meanwhile = null;
+  });
+  return sharing;
+}
+
+async function share(): Promise<string> {
+  const sent = data;
+  meanwhile = [];
+  const r = await askVenue<{ venue: string; recovery: string }>({ do: "create", name: sent.settings.businessName, device: deviceName(), data: sent, version: DATA_VERSION });
+  shared = sent;
   seq = 0;
   outbox = [];
   info = null;
-  await writeCopy<Copy>(COPY, { venue: r.venue, seq, version: DATA_VERSION, build: BUILD, data });
+  await writeCopy<Copy>(COPY, { venue: r.venue, seq, version: DATA_VERSION, build: BUILD, data: sent });
   localStorage.setItem(LINK, r.venue);
   localStorage.removeItem(ALONE);
-  say({ venue: r.venue, online: true, waiting: 0 });
+  for (const op of meanwhile) post(op);
+  say({ venue: r.venue, online: true, waiting: outbox.length });
+  rebuild();
+  void send();
   void listen();
   return r.recovery;
 }

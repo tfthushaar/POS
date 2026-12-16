@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { useRouter } from "next/navigation";
 import { money, toMajorInput, toMinor } from "@/lib/money";
-import { allergensIn, clashes, clock, missingChoices, elapsedMin, orderLabel, plural, seated, soldOut, TYPE_LABEL } from "@/lib/orders";
+import { allergensIn, clashes, clock, missingChoices, elapsedMin, lasted, orderLabel, plural, seated, sentFrom, soldOut, TYPE_LABEL } from "@/lib/orders";
 import type { OrderPatch } from "@/lib/rules";
 import { useMe, useNow, useSession } from "@/lib/session";
 import { hhmm, now, timeMeant } from "@/lib/clock";
@@ -13,6 +13,7 @@ import { computeTotals, lineGross, lineUnit } from "@/lib/totals";
 import { ALLERGENS, COURSES, type Guest, type Item, type Order, type OrderLine, type OrderType, type Staff } from "@/lib/types";
 import { approve } from "./Approval";
 import ItemOptions from "./ItemOptions";
+import { openInbox } from "./Inbox";
 import { serve } from "./Kitchen";
 import { layered, PHONE, typing, useDragAway, useGlide, useLayer, useMedia, useSpy } from "./motion";
 import OpenDay from "./OpenDay";
@@ -585,7 +586,7 @@ function Dock(props: { order: Order | null; type: OrderType; tableId: string | n
     </button>
   );
   const name = order ? orderLabel(order, tables) : table ? `Table ${table.name}` : TYPE_LABEL[props.type];
-  const hint = next.ready.length ? `Ready at ${next.ready.join(" and ")}` : "Tap a dish to add it";
+  const hint = next.sent ? "New order from their phone" : next.ready.length ? `Ready at ${next.ready.join(" and ")}` : "Tap a dish to add it";
   return (
     <div className="dock">
       {order?.allergy && <div className="alert dock-alert cut">Allergy: {order.allergy}</div>}
@@ -595,7 +596,7 @@ function Dock(props: { order: Order | null; type: OrderType; tableId: string | n
             {name}
           </span>
           <span className="mute small cut" style={{ display: "block" }}>
-            {count && t && !(next.ready.length && !unsent) ? (
+            {count && t && !((next.sent || next.ready.length) && !unsent) ? (
               <>
                 {plural(count, "item")} · <span className="num">{m(t.balance)}</span>
               </>
@@ -611,6 +612,10 @@ function Dock(props: { order: Order | null; type: OrderType; tableId: string | n
         </button>
       ) : unsent ? (
         main(`Send ${unsent}`, "Sent", props.onSend)
+      ) : next.sent ? (
+        <button type="button" className="btn primary" onClick={next.check}>
+          Check
+        </button>
       ) : next.ready.length ? (
         main("Served", "Served", next.serve)
       ) : next.course && !next.cooking ? (
@@ -698,7 +703,7 @@ function OpenOrders({ but, onPick }: { but?: string; onPick: (id: string) => voi
       title="Other open orders"
       items={open.map((o) => ({
         label: orderLabel(o, tables),
-        note: `#${o.number} · ${elapsedMin(o.createdAt, time)} min`,
+        note: `#${o.number} · ${lasted(elapsedMin(o.createdAt, time))}`,
         end: <span className="num">{money(computeTotals(o).balance, { currency: o.pricing.currency, locale: o.pricing.locale })}</span>,
         run: () => onPick(o.id),
       }))}
@@ -712,8 +717,12 @@ function useNext(order: Order | null) {
   const mine = order ? all.filter((t) => t.orderId === order.id) : [];
   const ready = mine.filter((t) => t.status === "ready");
   const held = mine.filter((t) => t.status === "held");
+  const asked = usePos((s) => s.guestOrders);
   const course = held.length ? (COURSES[Math.min(...held.map((t) => t.course))] ?? "Next course") : null;
   return {
+    /** The table has sent something from a phone that is not on this bill yet. */
+    sent: !!order?.tableId && sentFrom(order.tableId, asked).length > 0,
+    check: () => openInbox(order?.tableId),
     ready: [...new Set(ready.map((t) => t.station))],
     serve: () => serve(ready),
     cooking: mine.some((t) => t.status === "new"),
@@ -731,6 +740,14 @@ function NextBar({ order }: { order: Order }) {
   const next = useNext(order);
   return (
     <>
+      {next.sent && (
+        <div className="fire">
+          <span className="strong">New order from their phone</span>
+          <button type="button" className="btn primary sm" onClick={next.check}>
+            Check
+          </button>
+        </div>
+      )}
       {next.ready.length > 0 && (
         <div className="fire">
           <span className="strong">Ready at {next.ready.join(" and ")}</span>
@@ -1032,6 +1049,7 @@ function TablePicker(props: {
 }) {
   const tables = usePos((s) => s.tables);
   const orders = usePos((s) => s.orders);
+  const asked = usePos((s) => s.guestOrders);
   const [tid, setTid] = useState<string | null>(props.tableId);
   const [guests, setGuests] = useState(props.guests);
   const [asking, setAsking] = useState<Order | null>(null);
@@ -1078,18 +1096,24 @@ function TablePicker(props: {
       <div className="grid-pick">
         {tables.map((t) => {
           const o = busy.get(t.id);
+          const sent = !o && t.id !== props.current?.tableId && sentFrom(t.id, asked).length > 0;
           return (
             <button
               key={t.id}
               type="button"
-              className={`choice${tid === t.id ? " on" : ""}${o ? " taken" : ""}`}
+              className={`choice${tid === t.id ? " on" : ""}${o || sent ? " taken" : ""}`}
               onClick={() => {
+                if (sent) {
+                  // People are sitting there already, and their order comes first.
+                  props.onClose();
+                  return openInbox(t.id);
+                }
                 if (!o) return props.askGuests ? setTid(t.id) : props.onFree(t.id, 1, qty);
                 if (props.onBusy(o, qty) === "ask") setAsking(o);
               }}
             >
               {t.name}
-              <span>{o ? "in use" : plural(t.seats, "seat")}</span>
+              <span>{sent ? "new order" : o ? "in use" : plural(t.seats, "seat")}</span>
             </button>
           );
         })}

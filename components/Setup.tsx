@@ -4,7 +4,7 @@ import { useSearchParams } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 import { useAi } from "@/lib/ai";
 import { currencyExponent, money, toMajorInput, toMinor } from "@/lib/money";
-import { plural, soldOut, uid } from "@/lib/orders";
+import { plural, soldOut, takenTables, uid } from "@/lib/orders";
 import { regionByCode, REGIONS } from "@/lib/regions";
 import { useMe } from "@/lib/session";
 import { usePos } from "@/lib/store";
@@ -796,7 +796,7 @@ function TablesSetup({ pick }: { pick: ReactNode }) {
 
 function TableEditor({ table, onClose }: { table: Table; onClose: () => void }) {
   const tables = usePos((s) => s.tables);
-  const busy = usePos((s) => s.orders.some((o) => o.status === "open" && o.tableId === table.id));
+  const busy = usePos((s) => takenTables(s.orders, s.guestOrders).has(table.id));
   const [name, setName] = useState(table.name);
   const [seats, setSeats] = useState(table.seats);
 

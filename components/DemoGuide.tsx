@@ -4,9 +4,11 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { create } from "zustand";
 import { useLink, venueInfo } from "@/lib/engine";
+import { customerTable } from "@/lib/guest-here";
 import { onSignOut, useSession } from "@/lib/session";
 import { usePos } from "@/lib/store";
 import { openInbox } from "./Inbox";
+import { openCustomer, openDevice } from "./Together";
 import { Modal, toast } from "./ui";
 
 // Only for the demo restaurant: everything there is to try, each a tap away from where it happens.
@@ -28,7 +30,6 @@ interface Try {
 
 function DemoGuide() {
   const router = useRouter();
-  const tables = usePos((s) => s.tables);
   const venue = useLink((s) => s.venue);
   const [canLink, setCanLink] = useState(false);
   useEffect(() => void venueInfo().then((v) => setCanLink(!!v?.available)), []);
@@ -46,8 +47,9 @@ function DemoGuide() {
     else toast(`Table ${n} is free now`);
     to(o ? "/order" : "/tables")();
   };
-  const guest = (id?: string) => () => {
-    window.open(`/g/${venue ?? "here"}${id ? `/${id}` : ""}`, "_blank");
+  const guest = (id: string | null) => () => {
+    if (canLink) openCustomer(id);
+    else window.open(`/g/${venue ?? "here"}${id ? `/${id}` : ""}`, "_blank");
     close();
   };
 
@@ -66,8 +68,8 @@ function DemoGuide() {
     {
       name: "The customer, on their own phone",
       tries: [
-        { what: "Order as a customer at a table", how: "Opens what a customer sees. Send an order and come back to the till.", go: guest(tables[4]?.id) },
-        { what: "Order as a customer for collection", how: "Name, number and a time to collect.", go: guest() },
+        { what: "Order as a customer at a table", how: "Scan the code with your phone, send an order, and watch it arrive.", go: guest(customerTable()) },
+        { what: "Order as a customer for collection", how: "Name, number and a time to collect.", go: guest(null) },
         { what: "Answer guests", how: "Check an order, then accept it into the kitchen.", go: () => { close(); if (usePos.getState().guestOrders.some((g) => g.status === "waiting") || usePos.getState().guestCalls.length) openInbox(); else toast("Nobody is waiting. Send an order as a customer first."); } },
       ],
     },
@@ -83,7 +85,7 @@ function DemoGuide() {
         { what: "Close the day", how: "Count the drawer and print the Z report.", go: to("/reports") },
         { what: "Change the menu", how: "Edit a dish, mark it sold out, or paste in a whole menu.", go: to("/setup?tab=menu") },
         { what: "Print table codes", how: "In Setup, Guest ordering.", go: to("/setup?tab=guests") },
-        ...(canLink ? [{ what: "Link a second device", how: "Scan a code with a tablet or phone and watch both move together.", go: to("/setup?tab=devices") }] : []),
+        ...(canLink ? [{ what: "Link a second device", how: "Scan a code with a tablet or phone and watch both move together.", go: () => { close(); openDevice(); } }] : []),
       ],
     },
   ];

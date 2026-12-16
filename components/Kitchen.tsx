@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { chime, useSoundAllowed } from "@/lib/chime";
 import { useDevice } from "@/lib/device";
-import { clock, soldOut, ticketRows } from "@/lib/orders";
+import { clock, lasted, soldOut, ticketRows } from "@/lib/orders";
 import { useNow } from "@/lib/session";
 import { usePos, useTicketClashes } from "@/lib/store";
 import { COURSES, type Ticket } from "@/lib/types";
@@ -12,10 +12,11 @@ import { Finder, Seg, toast, Toggle } from "./ui";
 
 type View = "new" | "ready" | "totals" | "out";
 
-function mmss(ms: number) {
+/** To the second while that matters, "12:05". After an hour, "1h 5m". */
+function timer(ms: number) {
   const s = Math.max(0, Math.floor(ms / 1000));
   const m = Math.floor(s / 60);
-  return `${m}:${String(s % 60).padStart(2, "0")}`;
+  return m < 60 ? `${m}:${String(s % 60).padStart(2, "0")}` : lasted(m);
 }
 
 /** Says these are done, from the kitchen or from the table. They leave the screen, so a slip can be undone. */
@@ -219,7 +220,7 @@ function TicketCard(props: {
           {t.readyBy && <div className="kt-due">For {clock(t.readyBy, props.locale)}</div>}
         </div>
         <div className="num strong" style={{ fontSize: 18 }}>
-          {t.status === "held" ? "Waiting" : t.status === "new" ? mmss(age) : `Ready ${mmss(age)}`}
+          {t.status === "held" ? "Waiting" : t.status === "new" ? timer(age) : `Ready ${timer(age)}`}
         </div>
       </header>
       {t.allergy && <div className="kt-allergy">ALLERGY: {t.allergy}</div>}

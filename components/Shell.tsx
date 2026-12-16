@@ -6,7 +6,8 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { now } from "@/lib/clock";
 import { watchProblems } from "@/lib/problems";
 import { useDevice } from "@/lib/device";
-import { askVenue, openWelcome, start, useLink } from "@/lib/engine";
+import { askVenue, openWelcome, start, useLink, venueInfo } from "@/lib/engine";
+import { customerTable } from "@/lib/guest-here";
 import { DEMO } from "@/lib/mode";
 import { clock, plural } from "@/lib/orders";
 import { useMe, useSession } from "@/lib/session";
@@ -16,6 +17,7 @@ import { ApprovalHost } from "./Approval";
 import { DemoGuideHost, openGuide } from "./DemoGuide";
 import { GuestAlerts, InboxButton, InboxHost, useWaiting } from "./Inbox";
 import PinPad from "./PinPad";
+import { openCustomer, openDevice, TogetherHost, useAsking } from "./Together";
 import { PrintHost } from "./Print";
 import { BUILD } from "@/lib/sync-types";
 import { layered, PHONE, useGlide, useMedia } from "./motion";
@@ -90,6 +92,7 @@ export default function Shell({ children }: { children: ReactNode }) {
       <GuestAlerts quiet={inKitchen} />
       <InboxHost />
       <DemoGuideHost />
+      <TogetherHost />
       <ApprovalHost />
       <ToastHost />
       <PrintHost />
@@ -317,6 +320,11 @@ function Lock() {
   const waiting = useLink((s) => s.waiting);
   const fromGuests = useWaiting();
   const [forgot, setForgot] = useState(false);
+  const [canLink, setCanLink] = useState(false);
+  useEffect(() => {
+    if (demo) void venueInfo().then((v) => setCanLink(!!v?.available));
+  }, [demo]);
+  const asking = useAsking();
   const signIn = useSession((s) => s.signIn);
   const router = useRouter();
   const [clocking, setClocking] = useState(false);
@@ -367,11 +375,26 @@ function Lock() {
                   <span className="mute num">PIN {s.pin}</span>
                 </button>
               ))}
-              <a className="btn" href="/customer" target="_blank" rel="noreferrer">
+              <a
+                className="btn"
+                href="/customer"
+                target="_blank"
+                rel="noreferrer"
+                onClick={(e) => {
+                  if (!canLink) return;
+                  e.preventDefault();
+                  openCustomer(customerTable());
+                }}
+              >
                 <span>Customer</span>
                 <span className="mute">On their own phone</span>
               </a>
             </div>
+            {canLink && (
+              <button type="button" className="link" style={{ alignSelf: "center", marginTop: 4 }} onClick={openDevice}>
+                Link a phone, tablet or computer to this one
+              </button>
+            )}
           </div>
         )}
         <div className="col" style={{ alignItems: "center", gap: 4 }}>
@@ -381,7 +404,7 @@ function Lock() {
           </div>
         </div>
         <PinPad
-          listen={!forgot}
+          listen={!forgot && !asking}
           check={(pin) => {
             const s = staff.find((x) => x.pin === pin);
             if (!s) return false;

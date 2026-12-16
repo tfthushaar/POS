@@ -5,7 +5,7 @@ import { useEffect, useRef } from "react";
 import { create } from "zustand";
 import { chime } from "@/lib/chime";
 import { useDevice } from "@/lib/device";
-import { clashes, clock, elapsedMin, modsFor, plural } from "@/lib/orders";
+import { askedFor, clashes, clock, elapsedMin, lasted, plural } from "@/lib/orders";
 import { onSignOut, useMe, useNow, useSession } from "@/lib/session";
 import { usePos } from "@/lib/store";
 import type { GuestCall, GuestOrder } from "@/lib/types";
@@ -14,10 +14,11 @@ import { Modal, toast, useMoney, useToast } from "./ui";
 
 // Where the team meets what guests do on their phones: orders to check, and tables asking for someone.
 
-const useInbox = create<{ open: boolean }>(() => ({ open: false }));
-export function openInbox() {
+const useInbox = create<{ open: boolean; table: string | null }>(() => ({ open: false, table: null }));
+/** Coming from a table, what that table sent is at the top. */
+export function openInbox(table: string | null = null) {
   useToast.getState().hide(); // the message that led here has done its job
-  useInbox.setState({ open: true });
+  useInbox.setState({ open: true, table });
 }
 const close = () => useInbox.setState({ open: false });
 onSignOut(close);
@@ -48,7 +49,7 @@ export function GuestAlerts({ quiet }: { quiet: boolean }) {
     if (!added.length) return;
     if (useDevice.getState().guestSound) chime();
     const last = added[added.length - 1];
-    if (useSession.getState().staffId && !useInbox.getState().open) toast("kind" in last ? callText(last) : `New order · ${orderFrom(last)}`, { label: "Open", run: openInbox });
+    if (useSession.getState().staffId && !useInbox.getState().open) toast("kind" in last ? callText(last) : `New order · ${orderFrom(last)}`, { label: "Open", run: () => openInbox(last.tableId) });
   }, [orders, calls, quiet]);
   return null;
 }
@@ -58,7 +59,7 @@ export function InboxButton() {
   const n = useWaiting();
   if (!n) return null;
   return (
-    <button type="button" className="btn primary sm" onClick={openInbox}>
+    <button type="button" className="btn primary sm" onClick={() => openInbox()}>
       {n} from guests
     </button>
   );
@@ -76,7 +77,10 @@ function Inbox() {
   const open = usePos((s) => s.orders);
   const now = useNow(15_000);
   const router = useRouter();
-  const waiting = orders.filter((g) => g.status === "waiting");
+  const table = useInbox((s) => s.table);
+  const first = <T extends { tableId: string | null }>(list: T[]) => (table ? [...list.filter((x) => x.tableId === table), ...list.filter((x) => x.tableId !== table)] : list);
+  const waiting = first(orders.filter((g) => g.status === "waiting"));
+  const here = !!table && waiting[0]?.tableId === table; // the order that was tapped comes before anyone's call
   const act = usePos.getState();
   const none = !waiting.length && !calls.length;
 
@@ -86,14 +90,17 @@ function Inbox() {
 
   const ago = (at: number) => {
     const min = elapsedMin(at, now);
-    return min ? `${min} min ago` : "just now";
+    return min ? `${lasted(min)} ago` : "just now";
   };
+
+  const sent = waiting.map((g) => <Asked key={g.id} g={g} ago={ago(g.at)} />);
 
   return (
     <Modal title="From guests" sub="Sent from their own phones" onClose={close} wide>
+      {here && sent[0]}
       {calls.length > 0 && (
         <div className="list">
-          {calls.map((c) => {
+          {first(calls).map((c) => {
             const o = open.find((x) => x.status === "open" && x.tableId === c.tableId);
             return (
               <div key={c.id} className="list-row two">
@@ -124,9 +131,7 @@ function Inbox() {
           })}
         </div>
       )}
-      {waiting.map((g) => (
-        <Asked key={g.id} g={g} ago={ago(g.at)} />
-      ))}
+      {here ? sent.slice(1) : sent}
     </Modal>
   );
 }
@@ -139,11 +144,7 @@ function Asked({ g, ago }: { g: GuestOrder; ago: string }) {
   const m = useMoney();
   const router = useRouter();
   const act = usePos.getState();
-  const rows = g.lines.map((l) => {
-    const item = items.find((i) => i.id === l.itemId);
-    const mods = item ? modsFor(item, groups, l.optionIds) : [];
-    return { l, item, mods, price: item ? (item.price + mods.reduce((s, x) => s + x.price, 0)) * l.qty : 0 };
-  });
+  const rows = askedFor(g, items, groups);
 
   async function no() {
     const r = await approve({ title: `Decline this order?`, detail: "The guest sees the reason on their phone.", reasons: ["The kitchen is too busy", "Please order with a member of staff", "We are about to close", "Other"], needManager: false, okLabel: "Decline", me });

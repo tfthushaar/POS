@@ -174,7 +174,7 @@ function LinkedDevices() {
 }
 
 /** Shows a code for the next ten minutes and says so the moment another device has used it. */
-function LinkModal({ known, onClose, onJoined }: { known: Linked[] | null; onClose: () => void; onJoined: (l: Linked[]) => void }) {
+export function LinkModal({ known, onClose, onJoined }: { known: Linked[] | null; onClose: () => void; onJoined: (l: Linked[]) => void }) {
   const [code, setCode] = useState<{ code: string; until: number } | null>(null);
   const [error, setError] = useState("");
   const [before, setBefore] = useState<Set<string> | null>(known ? new Set(known.map((d) => d.id)) : null);
