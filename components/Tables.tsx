@@ -3,7 +3,7 @@
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useState, type KeyboardEvent } from "react";
 import { money } from "@/lib/money";
-import { hhmm, now as timeNow } from "@/lib/clock";
+import { dayOf, daysOn, hhmm, now as timeNow, timeIn } from "@/lib/clock";
 import { clock, elapsedMin, plural, samePhone, uid } from "@/lib/orders";
 import { useMe, useNow, useSession } from "@/lib/session";
 import { useCurrentDay, usePos } from "@/lib/store";
@@ -14,12 +14,6 @@ import { PHONE, typing, useMedia, WIDE } from "./motion";
 import { Field, Menu, Modal, Seg, toast } from "./ui";
 
 type View = "floor" | "bookings";
-
-function startOfDay(ts: number) {
-  const d = new Date(ts);
-  d.setHours(0, 0, 0, 0);
-  return d.getTime();
-}
 
 /**
  * The floor, and who is expected. A large screen shows both at once, so seating a booking never means changing
@@ -37,8 +31,8 @@ export default function Tables() {
   const tables = usePos((s) => s.tables);
   const orders = usePos((s) => s.orders);
   const now = useNow(30_000);
-  const today = startOfDay(now);
-  const upcoming = bookings.filter((b) => (b.status === "booked" && startOfDay(b.at) === today) || b.status === "waiting").length;
+  const today = dayOf(now);
+  const upcoming = bookings.filter((b) => (b.status === "booked" && dayOf(b.at) === today) || b.status === "waiting").length;
   const seated = orders.filter((o) => o.status === "open" && o.tableId);
   const use = (
     <span className="mute">
@@ -264,17 +258,17 @@ function Bookings({ now }: { now: number }) {
   const { openOrder, me } = useSeat();
   const [edit, setEdit] = useState<Booking | null>(null);
   const [seating, setSeating] = useState<Booking | null>(null);
-  const today = startOfDay(now);
+  const today = dayOf(now);
   // Kept as "today" rather than as a date, so a screen left on overnight turns over by itself.
   const [other, setOther] = useState<number | null>(null);
   const date = other ?? today;
   const step = (days: number) => {
-    const to = startOfDay(date + days * 86400_000 + 3600_000); // the hour is for the nights the clocks change
+    const to = daysOn(date, days);
     setOther(to === today ? null : to);
   };
 
   const list = useMemo(
-    () => bookings.filter((b) => b.status !== "waiting" && startOfDay(b.at) === date).sort((a, b) => a.at - b.at),
+    () => bookings.filter((b) => b.status !== "waiting" && dayOf(b.at) === date).sort((a, b) => a.at - b.at),
     [bookings, date],
   );
   const waiting = useMemo(() => bookings.filter((b) => b.status === "waiting").sort((a, b) => a.at - b.at), [bookings]);
@@ -297,7 +291,7 @@ function Bookings({ now }: { now: number }) {
   const dayLabel =
     date === today
       ? "Today"
-      : date === startOfDay(today + 90_000_000)
+      : date === daysOn(today, 1)
         ? "Tomorrow"
         : new Date(date).toLocaleDateString(locale, { weekday: "short", day: "numeric", month: "short" });
 
@@ -462,6 +456,18 @@ function PickTable({ booking, onClose, onPick }: { booking: Booking; onClose: ()
   );
 }
 
+/** A day as a date box wants it: "2026-12-24". */
+function dateText(at: number) {
+  const d = new Date(at);
+  return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, "0")).join("-");
+}
+
+/** The moment a date box and a time box give, or null while either is only half filled in. */
+function whenText(date: string, time: string): number | null {
+  const [y, m, d] = date.split("-").map(Number);
+  return y >= 2000 ? timeIn(new Date(y, m - 1, d).getTime(), time) : null;
+}
+
 function BookingModal({ booking, onClose, onSeat }: { booking: Booking; onClose: () => void; onSeat: (b: Booking) => void }) {
   const tables = usePos((s) => s.tables);
   const guests = usePos((s) => s.guests);
@@ -469,9 +475,11 @@ function BookingModal({ booking, onClose, onSeat }: { booking: Booking; onClose:
   const [b, setB] = useState<Booking>(booking);
   const [big, setBig] = useState(booking.size > 10 ? String(booking.size) : ""); // a party larger than the buttons go to
   const waitlist = b.status === "waiting";
-  const d = new Date(b.at);
-  const dateValue = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-  const timeValue = hhmm(b.at);
+  // The boxes keep what is typed. A year on its way to 2026 is "0002" first, and that must not be read or written back.
+  const [date, setDate] = useState(() => dateText(dayOf(b.at)));
+  const [time, setTime] = useState(() => hhmm(b.at));
+  // The date is the day it is listed under. After midnight that is still the evening before, so the form says so.
+  const late = dateText(b.at) !== dateText(dayOf(b.at));
   const known = b.phone.trim() ? guests.find((g) => samePhone(g.phone, b.phone)) : undefined;
   const all = usePos((s) => s.bookings);
   // Another booking on the same table within two hours either side.
@@ -479,15 +487,15 @@ function BookingModal({ booking, onClose, onSeat }: { booking: Booking; onClose:
   const locale = usePos((s) => s.settings.locale);
   const act = usePos.getState();
 
-  function setDateTime(date: string, time: string) {
-    const [y, m, dd] = date.split("-").map(Number);
-    const [h, mi] = time.split(":").map(Number);
-    if ([y, m, dd, h, mi].some((n) => Number.isNaN(n))) return;
-    setB({ ...b, at: new Date(y, m - 1, dd, h, mi).getTime() });
+  function setWhen(date: string, time: string) {
+    setDate(date);
+    setTime(time);
+    const at = whenText(date, time);
+    if (at) setB({ ...b, at });
   }
 
   const editable = b.status === "booked" || b.status === "waiting";
-  const here = waitlist || startOfDay(booking.at) <= startOfDay(timeNow()); // nobody is seated for tomorrow
+  const here = waitlist || dayOf(booking.at) <= dayOf(timeNow()); // nobody is seated for tomorrow
   const keep = () => act.saveBooking({ ...b, name: b.name.trim(), phone: b.phone.trim(), note: b.note.trim() }, booking);
 
   /** Takes it off the list, with the way back in the message. */
@@ -537,7 +545,7 @@ function BookingModal({ booking, onClose, onSeat }: { booking: Booking; onClose:
             <button
               type="button"
               className="btn primary lg"
-              disabled={!waitlist && !b.name.trim()}
+              disabled={!waitlist && (!b.name.trim() || !whenText(date, time))}
               onClick={() => {
                 keep();
                 toast(exists ? "Saved" : waitlist ? "Added to the waitlist" : "Booking saved");
@@ -612,10 +620,10 @@ function BookingModal({ booking, onClose, onSeat }: { booking: Booking; onClose:
         ) : (
           <>
             <Field label="Date">
-              <input className="input" type="date" value={dateValue} onChange={(e) => setDateTime(e.target.value, timeValue)} />
+              <input className="input" type="date" max="2099-12-31" value={date} onChange={(e) => setWhen(e.target.value, time)} />
             </Field>
-            <Field label="Time">
-              <input className="input" type="time" step={900} value={timeValue} onChange={(e) => setDateTime(dateValue, e.target.value)} />
+            <Field label="Time" hint={late && `After midnight, so early on ${new Date(b.at).toLocaleDateString(locale, { weekday: "long" })}.`}>
+              <input className="input" type="time" step={900} value={time} onChange={(e) => setWhen(date, e.target.value)} />
             </Field>
             {clash && (
               <div className="note full">

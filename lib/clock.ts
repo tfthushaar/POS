@@ -23,6 +23,23 @@ export function timeOn(day: number, hhmm: string, later = 0): number | null {
   return d.getTime();
 }
 
+/** When one day's trade becomes the next one's. Until then it is still the evening before. */
+const TURN = 5;
+
+/** The restaurant's day that a moment belongs to, as that day's midnight. 00:30 on Friday night is still Friday. */
+export function dayOf(at: number): number {
+  const d = new Date(at);
+  if (d.getHours() < TURN) d.setDate(d.getDate() - 1);
+  d.setHours(0, 0, 0, 0);
+  return d.getTime();
+}
+
+/** So many of the restaurant's days after one of them. Counted from noon, for the nights the clocks change. */
+export const daysOn = (day: number, days: number) => dayOf(day + (days + 0.5) * 86400_000);
+
+/** "00:30" on one of the restaurant's days, which is after its midnight. */
+export const timeIn = (day: number, hhmm: string) => timeOn(day, hhmm, Number.parseInt(hhmm, 10) < TURN ? 1 : 0);
+
 /** A moment as a time box wants it: "19:30". */
 export const hhmm = (at: number) => new Date(at).toTimeString().slice(0, 5);
 
