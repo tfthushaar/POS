@@ -12,9 +12,14 @@ export function downloadCsv(filename: string, rows: (string | number)[][]) {
         .join(","),
     )
     .join("\r\n");
+  download(filename, new Blob(["﻿" + text], { type: "text/csv;charset=utf-8" }));
+}
+
+/** Saves a file on this device. Its address is kept for a moment, as some browsers have only begun to read it. */
+export function download(filename: string, file: Blob) {
   const a = document.createElement("a");
-  a.href = URL.createObjectURL(new Blob(["﻿" + text], { type: "text/csv;charset=utf-8" }));
+  a.href = URL.createObjectURL(file);
   a.download = filename;
   a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
 }

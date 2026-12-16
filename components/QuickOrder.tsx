@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { hearOrder, readOrder, useAi, warmAi } from "@/lib/ai";
 import { LIMITS, type OrderMenuItem, type ReadOrderRequest, type ReadOrderResult } from "@/lib/ai-types";
-import { now } from "@/lib/clock";
+import { now, timeMeant } from "@/lib/clock";
 import { clashes, clock, missingChoices, plural, TYPE_LABEL } from "@/lib/orders";
 import { usePos, type NewLine, type OrderPatch } from "@/lib/store";
 import type { Order } from "@/lib/types";
@@ -18,7 +18,7 @@ export default function QuickOrder(props: { order: Order | null; onAdd: (lines: 
   const [open, setOpen] = useState(false);
   return (
     <>
-      <button className="btn" onClick={() => setOpen(true)} title="Type, paste or say an order">
+      <button type="button" className="btn" onClick={() => setOpen(true)} title="Type, paste or say an order">
         Quick order
       </button>
       {open && (
@@ -159,19 +159,33 @@ function QuickOrderModal(props: { order: Order | null; onClose: () => void; onAd
     const allergy = read.allergy ? join(props.order?.allergy, read.allergy) : (props.order?.allergy ?? "");
 
     return (
-      <Modal title="Check the order" sub="Remove anything that is not right, then add it to the ticket." onClose={props.onClose}>
+      <Modal
+        title="Check the order"
+        sub="Remove anything that is not right, then add it to the ticket."
+        onClose={props.onClose}
+        foot={
+          <>
+            <button type="button" className="btn lg" onClick={() => setRead(null)}>
+              Back
+            </button>
+            <button type="button" className="btn primary lg" disabled={read.lines.length === 0} onClick={add}>
+              Add {plural(count, "item")} to the ticket
+            </button>
+          </>
+        }
+      >
         {read.plain && <div className="note">Read without AI. Check it against what was ordered.</div>}
         {read.allergy && <div className="alert">Allergy: {read.allergy.replace(/\s*allerg(y|ies)$/i, "")}</div>}
         {read.lines.length > 0 ? (
-          <div className="col" style={{ gap: 0 }}>
+          <div className="list">
             {read.lines.map((l, i) => {
               const it = name(l.itemId);
               const extra = [...l.optionIds.map(option).filter(Boolean), l.note].filter(Boolean).join(", ");
               const need = missingChoices(l.itemId, l.optionIds, items, groups);
               const hit = clashes(it?.allergens ?? [], allergy);
               return (
-                <div key={i} className="between" style={{ padding: "10px 0", borderBottom: "1px solid var(--line)", alignItems: "flex-start" }}>
-                  <div className="col" style={{ gap: 2 }}>
+                <div key={i} className="list-row two">
+                  <div className="col tight">
                     <span>
                       <span className="num strong">{l.qty}</span> {it?.name ?? "Unknown item"}
                     </span>
@@ -179,7 +193,7 @@ function QuickOrderModal(props: { order: Order | null; onClose: () => void; onAd
                     {hit.length > 0 && <span className="kt-clash">Contains {hit.join(", ")}</span>}
                     {need.length > 0 && <span className="small strong">Choose {need.join(" and ").toLowerCase()} on the ticket after adding</span>}
                   </div>
-                  <button className="btn ghost sm" onClick={() => setRead({ ...read, lines: read.lines.filter((_, j) => j !== i) })}>
+                  <button type="button" className="btn ghost sm" aria-label={`Remove ${it?.name ?? "item"}`} onClick={() => setRead({ ...read, lines: read.lines.filter((_, j) => j !== i) })}>
                     Remove
                   </button>
                 </div>
@@ -201,22 +215,31 @@ function QuickOrderModal(props: { order: Order | null; onClose: () => void; onAd
             ))}
           </div>
         )}
-        <div className="row">
-          <button className="btn lg" onClick={() => setRead(null)}>
-            Back
-          </button>
-          <button className="btn primary lg grow" disabled={read.lines.length === 0} onClick={add}>
-            Add {plural(count, "item")} to the ticket
-          </button>
-        </div>
       </Modal>
     );
   }
 
   return (
-    <Modal title="Quick order" sub="Type, paste or say an order. You check it before anything is added." onClose={props.onClose}>
+    <Modal
+      title="Quick order"
+      sub="Type, paste or say an order. You check it before anything is added."
+      onClose={props.onClose}
+      foot={
+        <>
+          {rec.supported && ai && (
+            <button type="button" className={`btn lg${rec.on ? " primary" : ""}`} disabled={!!busy} onClick={() => (rec.on ? rec.stop() : void rec.start())}>
+              {rec.on ? `Stop, ${rec.secs}s` : "Speak"}
+            </button>
+          )}
+          <button type="button" className="btn primary lg" disabled={!text.trim() || !!busy || rec.on} onClick={() => void readText(text)}>
+            {busy === "listening" ? "Listening back" : busy === "reading" ? "Reading" : "Read order"}
+          </button>
+        </>
+      }
+    >
       <textarea
         className="textarea"
+        aria-label="The order"
         autoFocus
         rows={5}
         maxLength={LIMITS.orderText}
@@ -224,20 +247,10 @@ function QuickOrderModal(props: { order: Order | null; onClose: () => void; onAd
         placeholder="2 fish and chips, one without peas, and a cola. Collection at 7:30 for Dan, 07700 900123."
         onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => {
-          if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) void readText(text);
+          if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !busy && !rec.on) void readText(text);
         }}
       />
       {error && <div className="note">{error}</div>}
-      <div className="row">
-        {rec.supported && ai && (
-          <button className={`btn lg${rec.on ? " primary" : ""}`} disabled={!!busy} onClick={() => (rec.on ? rec.stop() : void rec.start())}>
-            {rec.on ? `Stop, ${rec.secs}s` : "Speak"}
-          </button>
-        )}
-        <button className="btn primary lg grow" disabled={!text.trim() || !!busy || rec.on} onClick={() => void readText(text)}>
-          {busy === "listening" ? "Listening back" : busy === "reading" ? "Reading" : "Read order"}
-        </button>
-      </div>
     </Modal>
   );
 }
@@ -247,13 +260,10 @@ function join(a: string | undefined, b: string): string {
   return x && !x.toLowerCase().includes(b.toLowerCase()) ? `${x}, ${b}` : x || b;
 }
 
-/** "19:30" as a time today. A time already more than half an hour gone is treated as a mistake. */
+/** The time an order is wanted. One already more than half an hour gone is treated as a mistake. */
 function readyTime(hhmm: string): number | null {
-  const m = /^(\d{2}):(\d{2})$/.exec(hhmm);
-  if (!m) return null;
-  const d = new Date(now());
-  d.setHours(Number(m[1]), Number(m[2]), 0, 0);
-  return d.getTime() < now() - 30 * 60_000 ? null : d.getTime();
+  const at = timeMeant(hhmm);
+  return at === null || at < now() - 30 * 60_000 ? null : at;
 }
 
 /** Microphone recording, stopped by hand or after the time limit. Hands the recording to `done`. */

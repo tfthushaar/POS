@@ -6,7 +6,7 @@ import { create } from "zustand";
 import { chime } from "@/lib/chime";
 import { useDevice } from "@/lib/device";
 import { clashes, clock, elapsedMin, modsFor, plural } from "@/lib/orders";
-import { useMe, useNow, useSession } from "@/lib/session";
+import { onSignOut, useMe, useNow, useSession } from "@/lib/session";
 import { usePos } from "@/lib/store";
 import type { GuestCall, GuestOrder } from "@/lib/types";
 import { approve } from "./Approval";
@@ -20,6 +20,7 @@ export function openInbox() {
   useInbox.setState({ open: true });
 }
 const close = () => useInbox.setState({ open: false });
+onSignOut(close);
 
 const tableName = (id: string | null) => {
   const t = usePos.getState().tables.find((x) => x.id === id);
@@ -57,7 +58,7 @@ export function InboxButton() {
   const n = useWaiting();
   if (!n) return null;
   return (
-    <button className="btn primary sm" onClick={openInbox}>
+    <button type="button" className="btn primary sm" onClick={openInbox}>
       {n} from guests
     </button>
   );
@@ -95,13 +96,15 @@ function Inbox() {
           {calls.map((c) => {
             const o = open.find((x) => x.status === "open" && x.tableId === c.tableId);
             return (
-              <div key={c.id} className="list-row two" style={{ cursor: "default" }}>
+              <div key={c.id} className="list-row two">
                 <span>
-                  <span className="strong">{callText(c)}</span> <span className="mute small">{ago(c.at)}</span>
+                  <span className="strong">{callText(c)}</span>
+                  <span className="row-note">{ago(c.at)}</span>
                 </span>
                 <span className="row">
                   {o && (
                     <button
+                      type="button"
                       className="btn"
                       onClick={() => {
                         useSession.getState().setOrder(o.id);
@@ -112,7 +115,7 @@ function Inbox() {
                       Open bill
                     </button>
                   )}
-                  <button className="btn primary" onClick={() => act.answerCall(c.id)}>
+                  <button type="button" className="btn primary" onClick={() => act.answerCall(c.id)}>
                     Done
                   </button>
                 </span>
@@ -144,7 +147,9 @@ function Asked({ g, ago }: { g: GuestOrder; ago: string }) {
 
   async function no() {
     const r = await approve({ title: `Decline this order?`, detail: "The guest sees the reason on their phone.", reasons: ["The kitchen is too busy", "Please order with a member of staff", "We are about to close", "Other"], needManager: false, okLabel: "Decline", me });
-    if (r) act.declineGuestOrder(g.id, r.reason);
+    if (!r) return;
+    if (usePos.getState().guestOrders.find((x) => x.id === g.id)?.status === "waiting") act.declineGuestOrder(g.id, r.reason);
+    else toast("Someone has already answered that order");
   }
 
   function yes() {
@@ -175,7 +180,7 @@ function Asked({ g, ago }: { g: GuestOrder; ago: string }) {
         </div>
       )}
       {g.allergy && <div className="kt-allergy">ALLERGY: {g.allergy}</div>}
-      <div className="col" style={{ gap: 4 }}>
+      <div className="col tight">
         {rows.map(({ l, item, mods }, i) => {
           const hit = item ? clashes(item.allergens, g.allergy) : [];
           return (
@@ -190,10 +195,10 @@ function Asked({ g, ago }: { g: GuestOrder; ago: string }) {
       </div>
       {g.note && <div className="note">{g.note}</div>}
       <div className="row">
-        <button className="btn lg" onClick={() => void no()}>
+        <button type="button" className="btn lg" onClick={() => void no()}>
           Decline
         </button>
-        <button className="btn primary lg grow" onClick={yes}>
+        <button type="button" className="btn primary lg grow" onClick={yes}>
           Accept and send {plural(g.lines.reduce((n, l) => n + l.qty, 0), "item")}
         </button>
       </div>

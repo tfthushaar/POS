@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { create } from "zustand";
 import { useLink, venueInfo } from "@/lib/engine";
-import { useSession } from "@/lib/session";
+import { onSignOut, useSession } from "@/lib/session";
 import { usePos } from "@/lib/store";
 import { openInbox } from "./Inbox";
 import { Modal, toast } from "./ui";
@@ -14,6 +14,7 @@ import { Modal, toast } from "./ui";
 const useGuide = create<{ open: boolean }>(() => ({ open: false }));
 export const openGuide = () => useGuide.setState({ open: true });
 const close = () => useGuide.setState({ open: false });
+onSignOut(close);
 
 export function DemoGuideHost() {
   return useGuide((s) => s.open) ? <DemoGuide /> : null;
@@ -89,23 +90,25 @@ function DemoGuide() {
 
   return (
     <Modal title="What to try" sub="A made-up restaurant in the middle of service. Nothing here is real, so press anything." onClose={close} wide>
-      {groups.map((g) => (
-        <div key={g.name} className="col" style={{ gap: 6 }}>
-          <h3 className="label" style={{ margin: 0 }}>{g.name}</h3>
-          <div className="list">
-            {g.tries.map((t) => (
-              <button key={t.what} className="list-row two" onClick={t.go}>
-                <span>
-                  <span className="strong">{t.what}</span>
-                  <br />
-                  <span className="mute small">{t.how}</span>
-                </span>
-                <span className="mute small">Go</span>
-              </button>
-            ))}
-          </div>
-        </div>
-      ))}
+      <div className="guide">
+        {groups.map((g) => (
+          <section key={g.name}>
+            <h3 className="label" style={{ margin: 0 }}>
+              {g.name}
+            </h3>
+            <div className="list">
+              {g.tries.map((t) => (
+                <button key={t.what} type="button" className="list-row one" onClick={t.go}>
+                  <span>
+                    <span className="strong">{t.what}</span>
+                    <span className="row-note">{t.how}</span>
+                  </span>
+                </button>
+              ))}
+            </div>
+          </section>
+        ))}
+      </div>
     </Modal>
   );
 }

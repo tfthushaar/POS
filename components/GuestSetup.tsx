@@ -6,7 +6,7 @@ import { useLink, venueInfo } from "@/lib/engine";
 import { usePos } from "@/lib/store";
 import { printNode } from "./Print";
 import { QrCode } from "./QrCode";
-import { Check, Field, Modal, Seg, toast } from "./ui";
+import { Field, Group, Modal, Seg, toast, Toggle } from "./ui";
 import type { Tab } from "./Setup";
 
 /** Turning on ordering from guests' phones, and printing the codes they scan. */
@@ -28,55 +28,52 @@ export default function GuestSetup({ go }: { go: (tab: Tab) => void }) {
 
   return (
     <>
-      <div className="group">
-        <div className="col" style={{ gap: 2 }}>
-          <h2 className="h2">Guests order from their own phone</h2>
-          <span className="mute small">They scan a code, choose, and send. It lands on your till at once. There is nothing for them to install, and they pay as they do now.</span>
+      <Group title="Guests order from their own phone" note="They scan a code, choose, and send. It lands on your till at once. Nothing to install, and they pay as they do now.">
+        <div className="toggles">
+          <Toggle on={s.guestTables} onChange={(v) => set({ guestTables: v })} note="A code on each table">
+            At the table
+          </Toggle>
+          <Toggle on={s.guestCollection} onChange={(v) => set({ guestCollection: v })} note="One code and link, for your window or website">
+            For collection
+          </Toggle>
         </div>
-        <Check on={s.guestTables} onChange={(v) => set({ guestTables: v })}>
-          At the table
-        </Check>
-        <Check on={s.guestCollection} onChange={(v) => set({ guestCollection: v })}>
-          For collection
-        </Check>
-      </div>
+      </Group>
 
       {on && (
         <>
-          <div className="group">
-            <h2 className="h2">When an order arrives</h2>
+          <Group title="When an order arrives" note="One with an allergy always waits for staff.">
             <Seg<string>
+              label="When an order arrives"
               value={s.guestAuto ? "auto" : "check"}
               onChange={(v) => set({ guestAuto: v === "auto" })}
               options={[
-                { value: "check", label: "Staff check it first" },
+                { value: "check", label: "Staff check it" },
                 { value: "auto", label: "Straight to the kitchen" },
               ]}
             />
-            <span className="mute small">An order with an allergy always waits for staff.</span>
-            <Check on={sound} onChange={setSound}>
+            <Toggle on={sound} onChange={setSound}>
               Play a sound on this device
-            </Check>
+            </Toggle>
             {s.guestCollection && (
-              <Field label="Collection is usually ready in (minutes)">
-                <input
-                  className="input num"
-                  style={{ width: 120 }}
-                  inputMode="numeric"
-                  value={minutes}
-                  onChange={(e) => setMinutes(e.target.value.replace(/\D/g, ""))}
-                  onBlur={() => {
-                    const n = Math.min(240, Math.max(1, Number(minutes) || s.collectionMin));
-                    setMinutes(String(n));
-                    if (n !== s.collectionMin) set({ collectionMin: n });
-                  }}
-                />
-              </Field>
+              <div className="form">
+                <Field label="Collection is ready in (minutes)">
+                  <input
+                    className="input num"
+                    inputMode="numeric"
+                    value={minutes}
+                    onChange={(e) => setMinutes(e.target.value.replace(/\D/g, ""))}
+                    onBlur={() => {
+                      const n = Math.min(240, Math.max(1, Number(minutes) || s.collectionMin));
+                      setMinutes(String(n));
+                      if (n !== s.collectionMin) set({ collectionMin: n });
+                    }}
+                  />
+                </Field>
+              </div>
             )}
-          </div>
+          </Group>
 
-          <div className="group">
-            <h2 className="h2">See it as a guest</h2>
+          <Group title="See it as a guest" note="Opens in a new window. Send an order and watch it arrive here.">
             <div className="row wrap">
               {s.guestTables && tables[0] && (
                 <a className="btn" href={address(tables[0].id)} target="_blank" rel="noreferrer">
@@ -89,64 +86,64 @@ export default function GuestSetup({ go }: { go: (tab: Tab) => void }) {
                 </a>
               )}
             </div>
-            <span className="mute small">Opens in a new window. Send an order and watch it arrive here.</span>
-          </div>
+          </Group>
 
-          <div className="group">
-            <h2 className="h2">Codes to scan</h2>
+          <Group title="Codes to scan" note={venue ? "Each code belongs to one table. Renaming a table keeps its code working." : undefined}>
             {venue ? (
-              <>
-                <div className="row wrap">
-                  {s.guestTables && tables.length > 0 && (
-                    <button className="btn primary" onClick={() => printNode(<TableCodes address={address} />, "page")}>
-                      Print a code for every table
-                    </button>
-                  )}
-                  {s.guestCollection && (
-                    <button className="btn" onClick={() => setPoster(true)}>
-                      Collection code and link
-                    </button>
-                  )}
-                </div>
-                <span className="mute small">Each code belongs to one table. Renaming a table keeps its code working.</span>
-              </>
+              <div className="row wrap">
+                {s.guestTables && tables.length > 0 && (
+                  <button type="button" className="btn primary" onClick={() => printNode(<TableCodes address={address} />, "page")}>
+                    Print a code for every table
+                  </button>
+                )}
+                {s.guestCollection && (
+                  <button type="button" className="btn" onClick={() => setPoster(true)}>
+                    Collection code and link
+                  </button>
+                )}
+              </div>
             ) : canLink ? (
               <>
-                <span className="mute small">Guests&apos; phones reach your till through the internet, so the restaurant has to be saved online first. It takes one tap.</span>
-                <div>
-                  <button className="btn primary" onClick={() => go("devices")}>
-                    Link this till
-                  </button>
-                </div>
+                <div className="mute">Guests&apos; phones reach your till through the internet, so the restaurant has to be saved online first. It takes one tap.</div>
+                <button type="button" className="btn primary" onClick={() => go("devices")}>
+                  Link this till
+                </button>
               </>
             ) : (
-              <span className="mute small">Codes for guests&apos; phones need the online service, which is not switched on for this server yet. Seeing it as a guest above works without it.</span>
+              <div className="mute">Codes for guests&apos; phones need the online service, which is not switched on for this server yet. Seeing it as a guest above works without it.</div>
             )}
-          </div>
+          </Group>
         </>
       )}
 
       {poster && (
-        <Modal title="Collection" sub="For your window, website, or social pages" onClose={() => setPoster(false)}>
+        <Modal
+          title="Collection"
+          sub="For your window, website, or social pages"
+          onClose={() => setPoster(false)}
+          foot={
+            <>
+              <button
+                type="button"
+                className="btn lg grow"
+                onClick={() =>
+                  navigator.clipboard.writeText(address()).then(
+                    () => toast("Link copied"),
+                    () => toast("Could not copy"),
+                  )
+                }
+              >
+                Copy the link
+              </button>
+              <button type="button" className="btn primary lg" onClick={() => printNode(<Poster address={address()} />, "page")}>
+                Print
+              </button>
+            </>
+          }
+        >
           <QrCode text={address()} size={208} label="Code for collection orders" />
           <div className="num small" style={{ textAlign: "center", overflowWrap: "anywhere" }}>
             {address()}
-          </div>
-          <div className="row">
-            <button
-              className="btn lg grow"
-              onClick={() =>
-                navigator.clipboard.writeText(address()).then(
-                  () => toast("Link copied"),
-                  () => toast("Could not copy"),
-                )
-              }
-            >
-              Copy the link
-            </button>
-            <button className="btn primary lg grow" onClick={() => printNode(<Poster address={address()} />, "page")}>
-              Print
-            </button>
           </div>
         </Modal>
       )}

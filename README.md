@@ -18,7 +18,8 @@ Every screen does one job, in plain words. There are no icons to decode and no m
 - Eat in, takeaway or delivery. For takeaway and delivery, set a "ready by" time that the kitchen sees.
 - Search the menu by typing. Press `/` on a keyboard to jump to the search box.
 - Popular dishes are gathered in one place, worked out from what actually sells.
-- Remove something by mistake? Undo is right there.
+- One too many? Plus and minus sit on the dish itself until it is sent. Remove something by mistake and Undo is right there.
+- Already sent? Void, move or give away just one of three, and the kitchen and the bill both follow.
 - **Quick order** (when AI is on): type, paste or say an order, such as "two fish and chips, one no peas, and a cola, collection at 7:30 for Dan". The till reads it into lines, with the name, phone number and time. Staff check it before anything is added.
 
 ### Allergies
@@ -32,7 +33,7 @@ Every screen does one job, in plain words. There are no icons to decode and no m
 - Guests scan the code on their table, choose, and send. The order is on the till, and the sound plays, within a second. There is nothing to install and no account to make.
 - The same for collection: put the code in the window or the link on your website, and the guest picks a time and follows the order until it is ready.
 - Staff check each order with one tap before it is cooked, or you can let orders go straight to the kitchen. An order with an allergy always waits for staff.
-- Guests can call someone over or ask for the bill.
+- Guests can call someone over, ask for the bill, or order the same round again in a tap.
 - Sold out on the till means sold out on the guest's phone, at once. Prices and choices are always the till's own.
 - Guests pay staff as they do now. There is no online payment yet.
 - Print a code for every table, or a poster for collection, from Setup.
@@ -44,6 +45,8 @@ Every screen does one job, in plain words. There are no icons to decode and no m
 - A kitchen screen shows each order as a ticket, oldest first, with a timer that marks it when it runs late.
 - Each station (Kitchen, Bar, or your own) sees only its own work if it wants to.
 - **Courses:** starters go first. Mains wait in "Coming up" until the server taps "Start mains". Coursing can be switched off.
+- Run out of something? The kitchen marks it sold out on its own screen, and it is off every till and every guest's phone at once.
+- The server sees "Ready at Kitchen" on the table and taps Served when the food is out. A slip can be undone.
 - A soft chime sounds when a new ticket arrives. The kitchen screen never locks itself.
 - Tickets can be printed on a kitchen printer.
 
@@ -51,15 +54,16 @@ Every screen does one job, in plain words. There are no icons to decode and no m
 
 - The floor plan shows every table at a glance: free, seated, food in the kitchen, ready at the bar, or bill printed.
 - Seat a table, move dishes between tables, or join two tables onto one bill.
-- Bookings for any day, and a waitlist for walk-ins with the wait you quoted. Seat a booking with one tap. Mark no-shows.
+- Bookings for any day, and a waitlist for walk-ins with the wait you quoted. Seat a booking at its table with one tap. Mark no-shows.
 - Guests are remembered by phone number, with their visits, what they spent and any allergy, so a regular's allergy comes up on its own.
 
 ### Payment
 
-- Pay the whole bill, split it equally, or let each guest pay for their own dishes.
+- Pay the whole bill, split it equally between everyone at the table, or let each guest pay for what they had, down to one of two colas.
 - Cash (with change worked out and quick amounts), card, UPI or other. The till records how each bill was paid; it does not connect to a card reader yet.
 - Tips, with preset amounts.
 - Discounts, free dishes and voids, each with a reason. Voids, free dishes and discounts above a set size need a manager's PIN.
+- Voids, refunds and closing the day are held rather than tapped: the button fills, and letting go early does nothing. A stray finger cannot undo an evening's work.
 - Refunds from the order history.
 - Printed bills and receipts, sized for standard 80mm receipt paper.
 
@@ -67,7 +71,7 @@ Every screen does one job, in plain words. There are no icons to decode and no m
 
 - Reports open on one figure: the money taken, with sales by hour and the best sellers under it. Everything else is one tap away: VAT, payments and the cash drawer, every dish sold, each person's sales, tips and hours, and every discount, void and refund.
 - Cash drawer: opening float, money paid in and out (with reasons), and what the drawer should hold.
-- Close the day with a blind count: staff count the drawer before they see what it should hold.
+- Close the day with a blind count: staff count the drawer before they see what it should hold. Type the total, or how many there are of each note and coin and it is added up for you.
 - Print the day so far (an X report) at any time, and a Z report at close. Export orders, items and staff hours as spreadsheet (CSV) files.
 
 ![The report for the day: money taken, how it was paid, sales by hour and best sellers](docs/reports.png)
@@ -75,7 +79,7 @@ Every screen does one job, in plain words. There are no icons to decode and no m
 ### Staff
 
 - Everyone signs in with their own 4-digit PIN. Managers see everything; servers see orders, tables and the kitchen; kitchen staff see only the kitchen.
-- Clock in and out from the lock screen. Hours and staff cost appear in the day's report.
+- Clock in and out from the lock screen. Hours and staff cost appear in the day's report, where a manager can put right a time someone forgot.
 - The till can lock itself after a few idle minutes, so the next person signs in as themselves.
 
 ---
@@ -90,14 +94,15 @@ The UK settings are on from the start:
 - Tips and service charge are recorded per member of staff. The Employment (Allocation of Tips) Act 2023 asks for records kept for three years.
 - The 14 allergens.
 
-One tap switches to settings for **India** (GST added on top and split into CGST and SGST, bills rounded to the rupee, UPI payment by QR code), the **United States**, **Germany**, the **United Arab Emirates**, **Singapore**, **Japan** or **Australia**. Every rate can be changed afterwards. Bills already closed keep the tax they were charged.
+Choose another country in Setup and the till switches to its rules: **India** (GST added on top and split into CGST and SGST, bills rounded to the rupee, UPI payment by QR code), the **United States**, **Germany**, the **United Arab Emirates**, **Singapore**, **Japan** and **Australia**. Every rate can be changed afterwards. Bills already closed keep the tax they were charged.
 
 ---
 
 ## Use it anywhere
 
-- **On a phone:** the whole till works on a phone screen. The ticket folds into a bar at the bottom and opens full screen when you need it.
-- **On a tablet or a computer:** at the counter, on a wall for the kitchen, or in the office for reports. Tablets work either way up.
+- **On a phone:** the whole till works on a phone screen, and nothing scrolls sideways. The screens and the parts of the menu wait in a sidebar that opens with a tap and swipes away. The ticket folds into a bar at the bottom and opens when you need it.
+- **On a tablet:** at the counter, or on a wall for the kitchen. It works either way up.
+- **On a computer:** the extra room is put to use. The floor has its bookings beside it, and an order opens next to the list it came from. A dark screen is there for a dim room.
 - **All of them together:** link as many as you like. A dish sent from a waiter's phone is on the kitchen screen in a blink, and two people can work on the same table without getting in each other's way.
 - **Without internet:** service carries on. Each device keeps taking orders and catches up by itself when the connection is back. Nothing is lost and nothing is counted twice.
 - Install it from the browser to open it like an app. New versions arrive by themselves, never in the middle of service.

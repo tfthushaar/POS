@@ -1,11 +1,13 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { GUEST_LIMITS, type GuestItem, type GuestProgress, type GuestView } from "@/lib/guest";
 import { openVenue, type Guest } from "@/lib/guest-source";
 import { money } from "@/lib/money";
 import { clashes, clock, plural } from "@/lib/orders";
-import { Field, Modal, toast, ToastHost } from "./base";
+import { Field, Finder, Modal, Pick, Side, Stepper, toast, ToastHost } from "./base";
+import { useGlide, useSpy } from "./motion";
 import OptionSheet from "./OptionSheet";
 
 // What a guest sees after scanning the code on their table, or opening the collection link: the menu,
@@ -22,6 +24,7 @@ interface Line {
 interface Sent {
   id: string;
   what: string;
+  lines?: Line[]; // to order the same again
 }
 
 interface Kept {
@@ -73,6 +76,10 @@ export default function GuestPage({ venue, tableId, initial }: { venue: string; 
   const tried = useRef<Sent[]>([]); // sent, with no answer yet
   const latest = useRef(view);
   ids.current = kept.sent.map((s) => s.id);
+  const [q, setQ] = useState("");
+  const [parts, setParts] = useState(false);
+  const [at, jump] = useSpy(view?.categories.map((c) => c.id) ?? [], null);
+  const rail = useGlide<HTMLElement>(`${at}/${!q}`);
 
   useEffect(() => {
     let off = false;
@@ -130,10 +137,32 @@ export default function GuestPage({ venue, tableId, initial }: { venue: string; 
   const total = basket.reduce((s, l) => s + unit(l) * l.qty, 0);
   const inBasket = (id: string) => basket.filter((l) => l.itemId === id).reduce((n, l) => n + l.qty, 0);
 
-  function put(item: GuestItem, r: { optionIds: string[]; qty: number; note: string }) {
-    const same = basket.find((l) => l.itemId === item.id && l.note === r.note && [...l.optionIds].sort().join() === [...r.optionIds].sort().join());
-    const next = same ? basket.map((l) => (l === same ? { ...l, qty: Math.min(GUEST_LIMITS.qty, l.qty + r.qty) } : l)) : [...basket, { key: random(), itemId: item.id, ...r }];
-    keep({ basket: next });
+  const join = (to: Line[], r: Omit<Line, "key">): Line[] => {
+    const same = to.find((l) => l.itemId === r.itemId && l.note === r.note && [...l.optionIds].sort().join() === [...r.optionIds].sort().join());
+    return same ? to.map((l) => (l === same ? { ...l, qty: Math.min(GUEST_LIMITS.qty, l.qty + r.qty) } : l)) : [...to, { key: random(), itemId: r.itemId, optionIds: r.optionIds, note: r.note, qty: r.qty }];
+  };
+  const put = (item: GuestItem, r: { optionIds: string[]; qty: number; note: string }) => keep({ basket: join(basket, { itemId: item.id, ...r }) });
+  /** One less of a dish: the last one chosen, where it was chosen in more ways than one. */
+  function less(id: string) {
+    const l = [...basket].reverse().find((x) => x.itemId === id);
+    if (l) setQty(l.key, l.qty - 1);
+  }
+  /** The same round once more. What has sold out or left the menu since is not asked for. */
+  function again(lines: Line[]) {
+    const can = lines.filter((l) => items.get(l.itemId)?.soldOut === false);
+    if (can.length < lines.length) toast(can.length ? "Some of it has sold out" : "That has sold out");
+    if (!can.length) return;
+    keep({ basket: can.reduce(join, basket) });
+    setBasketOpen(true);
+  }
+  const term = q.trim().toLowerCase();
+  const shown = view.categories.map((c) => ({ ...c, items: c.items.filter((i) => !term || i.name.toLowerCase().includes(term)) })).filter((c) => c.items.length > 0);
+  function goTo(part: string) {
+    flushSync(() => {
+      setQ("");
+      setParts(false);
+    });
+    jump(part);
   }
   const setQty = (key: string, qty: number) => keep({ basket: qty > 0 ? basket.map((l) => (l.key === key ? { ...l, qty } : l)) : basket.filter((l) => l.key !== key) });
 
@@ -153,7 +182,7 @@ export default function GuestPage({ venue, tableId, initial }: { venue: string; 
           <div className="mute">{view.table ? `Table ${view.table.name}` : "Order for collection"}</div>
         </div>
         {view.table && view.ordering && (
-          <button className="btn" disabled={view.calls.includes("help")} onClick={() => void call("help")}>
+          <button type="button" className="btn" disabled={view.calls.includes("help")} onClick={() => void call("help")}>
             {view.calls.includes("help") ? "Staff have been told" : "Call staff"}
           </button>
         )}
@@ -161,27 +190,73 @@ export default function GuestPage({ venue, tableId, initial }: { venue: string; 
 
       {!view.ordering && <div className="note guest-pad">{view.why}</div>}
 
-      <Progress view={view} sent={kept.sent} onBill={() => void call("bill")} onClear={(id) => keep({ sent: kept.sent.filter((s) => s.id !== id) })} />
+      <Progress view={view} sent={kept.sent} onBill={() => void call("bill")} onAgain={view.ordering ? again : undefined} onClear={(id) => keep({ sent: kept.sent.filter((s) => s.id !== id) })} />
 
-      <Categories names={view.categories.map((c) => ({ id: c.id, name: c.name }))} />
+      {/* With room beside the menu its parts stay in view. On a phone one button holds them. */}
+      {view.categories.length > 1 && (
+        <div className="rail guest-rail">
+          <nav className="glide" ref={rail} aria-label="Parts of the menu">
+            {view.categories.map((c) => (
+              <button type="button" key={c.id} className={at === c.id && !q ? "on" : ""} aria-current={at === c.id && !q ? "true" : undefined} onClick={() => goTo(c.id)}>
+                {c.name}
+              </button>
+            ))}
+          </nav>
+        </div>
+      )}
+      <div className="guest-top">
+        <Finder
+          q={q}
+          setQ={setQ}
+          label="Search the menu"
+          short="Search"
+          before={
+            view.categories.length > 1 && (
+              <Pick label="Parts of the menu" onClick={() => setParts(true)}>
+                {view.categories.find((c) => c.id === at)?.name ?? "Menu"}
+              </Pick>
+            )
+          }
+        />
+      </div>
+      {parts && (
+        <Side title="Menu" onClose={() => setParts(false)}>
+          {view.categories.map((c) => (
+            <button type="button" key={c.id} className="side-row" aria-current={at === c.id ? "true" : undefined} onClick={() => goTo(c.id)}>
+              {c.name}
+            </button>
+          ))}
+        </Side>
+      )}
+      {term && shown.length === 0 && <div className="empty">Nothing matches &ldquo;{q.trim()}&rdquo;.</div>}
 
-      {view.categories.map((c) => (
-        <section key={c.id} id={`c-${c.id}`} className="guest-cat">
+      {shown.map((c) => (
+        <section key={c.id} id={`s-${c.id}`} className="guest-cat">
           <h2 className="h2">{c.name}</h2>
           {c.items.map((i) => {
             const n = inBasket(i.id);
             return (
               <div key={i.id} className={`guest-item${i.soldOut ? " out" : ""}`}>
-                <button className="guest-about" disabled={i.soldOut || !view.ordering} onClick={() => setOpen(i)}>
+                <button type="button" className="guest-about" disabled={i.soldOut || !view.ordering} onClick={() => setOpen(i)}>
                   <span className="name">{i.name}</span>
                   {i.allergens.length > 0 && <span className="mute small">Contains {i.allergens.join(", ")}</span>}
                   <span className="num">{i.soldOut ? "Sold out" : m(i.price)}</span>
                 </button>
-                {!i.soldOut && view.ordering && (
-                  <button className={`btn${n ? " primary" : ""}`} aria-label={`Add ${i.name}`} onClick={() => (groupsOf(i).length ? setOpen(i) : put(i, { optionIds: [], qty: 1, note: "" }))}>
-                    {n ? `${n} · Add` : "Add"}
-                  </button>
-                )}
+                {!i.soldOut &&
+                  view.ordering &&
+                  (n ? (
+                    <Stepper
+                      value={n}
+                      less={`One less ${i.name}`}
+                      more={`One more ${i.name}`}
+                      moreOff={!groupsOf(i).length && n >= GUEST_LIMITS.qty}
+                      onChange={(to) => (to < n ? less(i.id) : groupsOf(i).length ? setOpen(i) : put(i, { optionIds: [], qty: 1, note: "" }))}
+                    />
+                  ) : (
+                    <button type="button" className="btn" aria-label={`Add ${i.name}`} onClick={() => (groupsOf(i).length ? setOpen(i) : put(i, { optionIds: [], qty: 1, note: "" }))}>
+                      Add
+                    </button>
+                  ))}
               </div>
             );
           })}
@@ -196,7 +271,7 @@ export default function GuestPage({ venue, tableId, initial }: { venue: string; 
 
       {count > 0 && view.ordering && (
         <div className="guest-bar">
-          <button className="btn primary lg block" onClick={() => setBasketOpen(true)}>
+          <button type="button" className="btn primary lg block" onClick={() => setBasketOpen(true)}>
             <span>See your order · {plural(count, "item")}</span>
             <span className="num">{m(total)}</span>
           </button>
@@ -251,7 +326,7 @@ export default function GuestPage({ venue, tableId, initial }: { venue: string; 
                 return;
               }
             }
-            if (!tried.current.some((t) => t.id === ask.id)) tried.current.push({ id: ask.id, what });
+            if (!tried.current.some((t) => t.id === ask.id)) tried.current.push({ id: ask.id, what, lines: basket });
             ids.current = [...ids.current, ask.id];
             try {
               await from.order(ask);
@@ -259,7 +334,7 @@ export default function GuestPage({ venue, tableId, initial }: { venue: string; 
               if (!(await arrived())) throw e;
             }
             tried.current = [];
-            done({ id: ask.id, what });
+            done({ id: ask.id, what, lines: basket });
             setBasketOpen(false);
             window.scrollTo({ top: 0, behavior: "smooth" });
           }}
@@ -279,10 +354,10 @@ const SAYS: Record<GuestProgress["status"], { table: string; collect: string }> 
   cancelled: { table: "Cancelled. Ask a member of staff.", collect: "Cancelled. Please call the restaurant." },
 };
 
-function Progress({ view, sent, onBill, onClear }: { view: GuestView; sent: Sent[]; onBill: () => void; onClear: (id: string) => void }) {
+function Progress({ view, sent, onBill, onAgain, onClear }: { view: GuestView; sent: Sent[]; onBill: () => void; onAgain?: (lines: Line[]) => void; onClear: (id: string) => void }) {
   const mine = sent.flatMap((s) => {
     const at = view.orders.find((o) => o.id === s.id);
-    return at ? [{ ...at, what: s.what }] : [];
+    return at ? [{ ...at, what: s.what, lines: s.lines }] : [];
   });
   // A waiter may have taken the order. The bill can be asked for from here either way.
   const bill = !!view.table && view.hasBill;
@@ -303,50 +378,26 @@ function Progress({ view, sent, onBill, onClear }: { view: GuestView; sent: Sent
             {o.reason && <div>{o.reason}</div>}
             <div className="small quiet">{o.what}</div>
             {over && (
-              <button className="link" onClick={() => onClear(o.id)}>
-                Hide
-              </button>
+              <div className="row" style={{ gap: 16 }}>
+                {onAgain && o.status === "served" && o.lines && (
+                  <button type="button" className="link" onClick={() => onAgain(o.lines!)}>
+                    Order the same again
+                  </button>
+                )}
+                <button type="button" className="link" onClick={() => onClear(o.id)}>
+                  Hide
+                </button>
+              </div>
             )}
           </div>
         );
       })}
       {bill && (
-        <button className="btn lg" disabled={view.calls.includes("bill")} onClick={onBill}>
+        <button type="button" className="btn lg" disabled={view.calls.includes("bill")} onClick={onBill}>
           {view.calls.includes("bill") ? "You have asked for the bill" : "Ask for the bill"}
         </button>
       )}
     </section>
-  );
-}
-
-/** Jumps to a part of the menu and shows which part is on screen. */
-function Categories({ names }: { names: { id: string; name: string }[] }) {
-  const [at, setAt] = useState(names[0]?.id);
-  const bar = useRef<HTMLElement>(null);
-  const key = names.map((n) => n.id).join();
-  useEffect(() => {
-    const onScroll = () => {
-      const top = (bar.current?.getBoundingClientRect().bottom ?? 0) + 24;
-      let now = key.split(",")[0];
-      for (const id of key.split(",")) if ((document.getElementById(`c-${id}`)?.getBoundingClientRect().top ?? Infinity) <= top) now = id;
-      setAt(now);
-    };
-    window.addEventListener("scroll", onScroll, { passive: true });
-    return () => window.removeEventListener("scroll", onScroll);
-  }, [key]);
-  useEffect(() => {
-    const on = bar.current?.querySelector<HTMLElement>(".on");
-    if (on && bar.current) bar.current.scrollTo({ left: on.offsetLeft - 40, behavior: "smooth" });
-  }, [at]);
-  if (names.length < 2) return null;
-  return (
-    <nav className="guest-cats" ref={bar}>
-      {names.map((c) => (
-        <button key={c.id} className={at === c.id ? "on" : ""} onClick={() => document.getElementById(`c-${c.id}`)?.scrollIntoView({ behavior: "smooth" })}>
-          {c.name}
-        </button>
-      ))}
-    </nav>
   );
 }
 
@@ -370,12 +421,6 @@ function Basket(props: {
   const [error, setError] = useState("");
   // One id for as long as this stays the same order: trying again can never order it twice.
   const id = useMemo(random, [kept.basket]);
-
-  // A long order on a small phone: keep the message and the button below it in view.
-  const sendButton = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    if (error) sendButton.current?.scrollIntoView({ block: "end", behavior: "smooth" });
-  }, [error]);
 
   const empty = kept.basket.length === 0;
   const close = useRef(props.onClose);
@@ -417,7 +462,23 @@ function Basket(props: {
   }
 
   return (
-    <Modal title="Your order" sub={view.table ? `Table ${view.table.name}` : "For collection"} onClose={props.onClose}>
+    <Modal
+      title="Your order"
+      sub={view.table ? `Table ${view.table.name}` : "For collection"}
+      onClose={props.onClose}
+      foot={
+        <>
+          {error && (
+            <div className="note" style={{ width: "100%" }} role="alert">
+              {error}
+            </div>
+          )}
+          <button type="button" className="btn primary lg" disabled={busy || !!missing} onClick={() => void send()}>
+            {busy ? "Sending" : missing || (view.direct && !allergic && view.table ? "Send to the kitchen" : "Send order")}
+          </button>
+        </>
+      }
+    >
       <div>
         {kept.basket.map((l) => {
           const i = items.get(l.itemId);
@@ -431,23 +492,21 @@ function Basket(props: {
                 {i?.soldOut && <div className="small strong">Sold out. Take it off to send the rest.</div>}
                 {hit.length > 0 && <div className="kt-clash">Contains {hit.join(", ")}</div>}
               </div>
-              <div className="stepper tall">
-                <button type="button" aria-label={l.qty === 1 ? `Remove ${i?.name ?? "item"}` : "One less"} onClick={() => props.setQty(l.key, l.qty - 1)}>
-                  -
-                </button>
-                <span className="num">{l.qty}</span>
-                <button type="button" aria-label="One more" disabled={l.qty >= GUEST_LIMITS.qty || !i || i.soldOut} onClick={() => props.setQty(l.key, l.qty + 1)}>
-                  +
-                </button>
-              </div>
+              <Stepper
+                tall
+                value={l.qty}
+                max={GUEST_LIMITS.qty}
+                less={l.qty === 1 ? `Remove ${i?.name ?? "item"}` : "One less"}
+                moreOff={!i || i.soldOut}
+                onChange={(n) => props.setQty(l.key, n)}
+              />
               <span className="num guest-price">{m(props.unit(l) * l.qty)}</span>
             </div>
           );
         })}
       </div>
 
-      <div className="col">
-        <span className="strong">Does anyone have an allergy?</span>
+      <Field group label={<span className="strong">Does anyone have an allergy?</span>}>
         <div className="choices two">
           <button type="button" className={`choice${allergic === false ? " on" : ""}`} onClick={() => setAllergic(false)}>
             No
@@ -462,7 +521,7 @@ function Basket(props: {
             <span className="mute small">Staff read this before anything is cooked. Please speak to them too.</span>
           </>
         )}
-      </div>
+      </Field>
 
       {!view.table && (
         <>
@@ -491,7 +550,7 @@ function Basket(props: {
         <input className="input tall" maxLength={GUEST_LIMITS.note} placeholder="Optional" value={note} onChange={(e) => setNote(e.target.value)} />
       </Field>
 
-      <div className="col" style={{ gap: 2 }}>
+      <div className="col tight">
         <div className="between strong">
           <span>Total</span>
           <span className="num">{m(props.total)}</span>
@@ -502,15 +561,6 @@ function Basket(props: {
           {view.table ? "You pay at the end, with staff." : "You pay when you collect. The restaurant keeps your name and number with this order."}
         </span>
       </div>
-
-      {error && (
-        <div className="note" role="alert">
-          {error}
-        </div>
-      )}
-      <button ref={sendButton} className="btn primary lg" style={{ flex: "none" }} disabled={busy || !!missing} onClick={() => void send()}>
-        {busy ? "Sending" : missing || (view.direct && !allergic && view.table ? "Send to the kitchen" : "Send order")}
-      </button>
     </Modal>
   );
 }

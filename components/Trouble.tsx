@@ -28,6 +28,7 @@ export default function Trouble({ error, reset }: { error: Error; reset: () => v
         </div>
         <div className="row">
           <button
+            type="button"
             className="btn primary lg grow"
             onClick={() => {
               if (again) useSession.getState().setOrder(null);
@@ -36,7 +37,7 @@ export default function Trouble({ error, reset }: { error: Error; reset: () => v
           >
             Carry on
           </button>
-          <button className="btn lg" onClick={() => location.reload()}>
+          <button type="button" className="btn lg" onClick={() => location.reload()}>
             Reload
           </button>
         </div>

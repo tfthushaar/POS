@@ -207,6 +207,12 @@ export interface Payment {
   lineIds?: string[]; // the items this payment was for, when the bill is split by item
 }
 
+/** So many of one line of an order. */
+export interface LinePart {
+  lineId: string;
+  qty: number;
+}
+
 export interface Refund {
   id: string;
   amount: number;

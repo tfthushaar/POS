@@ -2,7 +2,7 @@
 
 import { useState, type ReactNode } from "react";
 import type { ModifierGroup } from "@/lib/types";
-import { Modal } from "./base";
+import { Field, Modal, Stepper } from "./base";
 
 /** Pick options for an item (cooking, extras, milk). Enforces each group's minimum and maximum. */
 export default function OptionSheet(props: {
@@ -38,58 +38,53 @@ export default function OptionSheet(props: {
   const extra = groups.flatMap((g) => g.options).filter((o) => picked.includes(o.id)).reduce((s, o) => s + o.price, 0);
 
   return (
-    <Modal title={props.name} sub={fmt(props.price + extra)} onClose={props.onClose}>
+    <Modal
+      enter
+      title={props.name}
+      sub={fmt(props.price + extra)}
+      onClose={props.onClose}
+      foot={
+        <>
+          {!props.editing && <Stepper tall value={qty} min={1} max={props.maxQty} onChange={setQty} />}
+          <button type="button" className="btn primary lg" disabled={missing.length > 0} onClick={() => props.onSave({ optionIds: picked, qty, note: note.trim() })}>
+            {missing.length > 0 ? `Choose ${missing[0].name.toLowerCase()}` : props.editing ? "Save" : `Add ${fmt((props.price + extra) * qty)}`}
+          </button>
+        </>
+      }
+    >
       {props.about}
       {groups.map((g) => (
-        <div key={g.id} className="col">
-          <div className="between">
-            <span className="label">{g.name}</span>
-            <span className="faint small">
-              {g.min > 0 ? "Required" : "Optional"}
-              {g.max > 1 ? ` · up to ${g.max}` : ""}
+        <Field
+          key={g.id}
+          group
+          label={
+            <span className="between">
+              {g.name}
+              <span className="faint">
+                {g.min > 0 ? "Required" : "Optional"}
+                {g.max > 1 ? ` · up to ${g.max}` : ""}
+              </span>
             </span>
-          </div>
+          }
+        >
           <div className="choices">
             {g.options.map((o) => (
-              <button
-                key={o.id}
-                type="button"
-                className={`choice${picked.includes(o.id) ? " on" : ""}`}
-                onClick={() => toggle(g.id, o.id)}
-              >
+              <button key={o.id} type="button" className={`choice${picked.includes(o.id) ? " on" : ""}`} aria-pressed={picked.includes(o.id)} onClick={() => toggle(g.id, o.id)}>
                 {o.name}
-                {o.price ? <span className="num" style={{ opacity: 0.7 }}> +{fmt(o.price)}</span> : null}
+                {o.price ? (
+                  <span className="num" style={{ opacity: 0.7 }}>
+                    {" "}
+                    +{fmt(o.price)}
+                  </span>
+                ) : null}
               </button>
             ))}
           </div>
-        </div>
+        </Field>
       ))}
-      <div className="col">
-        <span className="label">Note for the kitchen</span>
+      <Field label="Note for the kitchen">
         <input className="input" value={note} maxLength={140} onChange={(e) => setNote(e.target.value)} placeholder="Optional" />
-      </div>
-      <div className="between">
-        {!props.editing ? (
-          <div className="stepper">
-            <button type="button" onClick={() => setQty(Math.max(1, qty - 1))} aria-label="Fewer">
-              -
-            </button>
-            <span className="num">{qty}</span>
-            <button type="button" onClick={() => setQty(Math.min(props.maxQty ?? 999, qty + 1))} aria-label="More">
-              +
-            </button>
-          </div>
-        ) : (
-          <span />
-        )}
-        <button
-          className="btn primary lg"
-          disabled={missing.length > 0}
-          onClick={() => props.onSave({ optionIds: picked, qty, note: note.trim() })}
-        >
-          {missing.length > 0 ? `Choose ${missing[0].name.toLowerCase()}` : props.editing ? "Save" : `Add ${fmt((props.price + extra) * qty)}`}
-        </button>
-      </div>
+      </Field>
     </Modal>
   );
 }

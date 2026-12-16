@@ -1,4 +1,4 @@
-import type { Order, OrderLine, OrderType, Pricing } from "./types";
+import type { LinePart, Order, OrderLine, OrderType, Pricing } from "./types";
 
 export interface TaxRow {
   rate: number;
@@ -137,13 +137,16 @@ export function splitTax(tax: number, split: Pricing["taxSplit"]): { label: stri
 }
 
 /**
- * The part of the bill a set of lines accounts for, used when guests pay for their own items.
+ * The part of the bill that so many of each line come to, used when guests pay for their own items.
  * Discount, service, tax and rounding are shared out in proportion to the lines' value.
  */
-export function shareOfLines(o: TotalsInput, lineIds: string[]): number {
+export function shareOfLines(o: TotalsInput, picked: LinePart[]): number {
   const all = computeTotals(o);
   const subtotal = all.subtotal;
   if (subtotal === 0) return 0;
-  const picked = o.lines.filter((l) => lineIds.includes(l.id)).reduce((s, l) => s + lineGross(l), 0);
-  return Math.round((all.total * picked) / subtotal);
+  const value = picked.reduce((sum, p) => {
+    const l = o.lines.find((y) => y.id === p.lineId);
+    return l ? sum + (lineGross(l) / l.qty) * Math.min(p.qty, l.qty) : sum;
+  }, 0);
+  return Math.round((all.total * value) / subtotal);
 }

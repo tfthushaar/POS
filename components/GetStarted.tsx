@@ -43,8 +43,8 @@ export default function GetStarted({ go }: { go: (tab: Tab, paste?: boolean) => 
   const next = steps.find((s) => !s.done);
 
   return (
-    <div className="group" style={{ maxWidth: 640 }}>
-      <div className="col" style={{ gap: 2 }}>
+    <div className="col" style={{ maxWidth: 680, gap: 14 }}>
+      <div className="col tight">
         <h1 className="h1">Get started</h1>
         <span className="mute">{next ? "Do these in any order. The till already works." : "All done. You are ready to trade."}</span>
       </div>
@@ -59,7 +59,7 @@ export default function GetStarted({ go }: { go: (tab: Tab, paste?: boolean) => 
             {s.done ? (
               <span className="mute small">Done</span>
             ) : (
-              <button className={`btn${s === next ? " primary" : ""}`} onClick={s.run}>
+              <button type="button" className={`btn${s === next ? " primary" : ""}`} onClick={s.run}>
                 {s.act}
               </button>
             )}
@@ -68,6 +68,7 @@ export default function GetStarted({ go }: { go: (tab: Tab, paste?: boolean) => 
       </ol>
       <div>
         <button
+          type="button"
           className="btn ghost sm"
           style={{ marginLeft: -10 }}
           onClick={() => {

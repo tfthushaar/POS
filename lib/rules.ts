@@ -14,6 +14,7 @@ import type {
   GuestCall,
   GuestOrder,
   Item,
+  LinePart,
   ModifierGroup,
   Order,
   OrderLine,
@@ -129,6 +130,22 @@ function refreshOpenPricing(s: PosData) {
   for (const o of s.orders) {
     if (o.status === "open" && o.payments.length === 0) o.pricing = { ...pricing };
   }
+}
+
+/**
+ * After the list of stations changed: one that was given a new name keeps what it cooks, and what a station that is
+ * gone cooked goes to the first. Dishes already ordered move too, or no kitchen screen would show them.
+ */
+function moveStations(s: PosData, was: string[]) {
+  const list = s.settings.stations;
+  const to = (name: string) => {
+    if (list.includes(name)) return name;
+    const same = list.length === was.length ? list[was.indexOf(name)] : undefined;
+    return same && !was.includes(same) ? same : list[0];
+  };
+  for (const c of s.categories) c.station = to(c.station);
+  for (const t of s.tickets) t.station = to(t.station);
+  for (const o of s.orders) if (o.status === "open") for (const l of o.lines) l.station = to(l.station);
 }
 
 /** Moves every price in the menu and open orders to a currency with a different number of decimals. */
@@ -252,6 +269,29 @@ function moveLinesIn(s: PosData, x: Ctx, from: Order, to: Order, lineIds: string
   from.billPrintedAt = null;
   to.billPrintedAt = null;
   syncTickets(s, to);
+}
+
+/**
+ * Some of a line as a line of its own, so that one of two can be voided, given free, moved or paid for. Asked for
+ * all of it, or for no number, it is the line itself. The kitchen's tickets, what a guest sent and what has been
+ * paid all follow.
+ */
+function portion(s: PosData, x: Ctx, o: Order, lineId: string, qty?: number | null): OrderLine | undefined {
+  const at = o.lines.findIndex((l) => l.id === lineId);
+  const l = o.lines[at];
+  const n = Math.round(Number(qty ?? 0));
+  if (!l || !(n > 0) || n >= l.qty) return l;
+  const id = x.uid();
+  l.qty -= n;
+  o.lines.splice(at + 1, 0, { ...plain(l), id, qty: n });
+  for (const t of s.tickets) {
+    const i = t.items.findIndex((y) => y.lineId === lineId);
+    if (i < 0) continue;
+    t.items[i].qty -= n;
+    t.items.splice(i + 1, 0, { ...plain(t.items[i]), lineId: id, qty: n });
+  }
+  for (const holder of [...s.guestOrders, ...o.payments]) if (holder.lineIds?.includes(lineId)) holder.lineIds.push(id);
+  return o.lines[at + 1];
 }
 
 function isEmpty(o: Order): boolean {
@@ -536,24 +576,26 @@ export const rules = {
     return true;
   },
 
-  voidLine(s: PosData, x: Ctx, orderId: string, lineId: string, audit: Audit): void {
+  /** `qty` is for only some of the line. */
+  voidLine(s: PosData, x: Ctx, orderId: string, lineId: string, audit: Audit, qty?: number | null): void {
     const o = findOrder(s, orderId);
-    const l = o?.lines.find((y) => y.id === lineId);
-    if (!editable(o) || !l || !l.sentAt || l.voided) return;
+    const whole = o?.lines.find((y) => y.id === lineId);
+    if (!editable(o) || !whole || !whole.sentAt || whole.voided) return;
+    const l = portion(s, x, o, lineId, qty)!;
     l.voided = audit;
     returnStock(s, l.itemId, l.qty);
     for (const t of s.tickets) {
       if (t.orderId !== o.id) continue;
-      for (const ti of t.items) if (ti.lineId === lineId) ti.voided = true;
+      for (const ti of t.items) if (ti.lineId === l.id) ti.voided = true;
     }
     settle(o, x);
   },
 
-  compLine(s: PosData, x: Ctx, orderId: string, lineId: string, audit: Audit | null): void {
+  compLine(s: PosData, x: Ctx, orderId: string, lineId: string, audit: Audit | null, qty?: number | null): void {
     const o = findOrder(s, orderId);
-    const l = o?.lines.find((y) => y.id === lineId);
-    if (!editable(o) || !l || l.voided) return;
-    l.comp = audit;
+    const whole = o?.lines.find((y) => y.id === lineId);
+    if (!editable(o) || !whole || whole.voided) return;
+    portion(s, x, o, lineId, qty)!.comp = audit;
     settle(o, x);
   },
 
@@ -598,11 +640,13 @@ export const rules = {
     }
   },
 
-  moveLines(s: PosData, x: Ctx, fromId: string, lineIds: string[], toId: string): boolean {
+  /** `qty` moves only some of a single line. */
+  moveLines(s: PosData, x: Ctx, fromId: string, lineIds: string[], toId: string, qty?: number | null): boolean {
     const from = findOrder(s, fromId);
     const to = findOrder(s, toId);
     if (!editable(from) || !editable(to) || from.id === to.id || from.payments.length) return false;
-    moveLinesIn(s, x, from, to, lineIds);
+    const part = lineIds.length === 1 ? portion(s, x, from, lineIds[0], qty) : undefined;
+    moveLinesIn(s, x, from, to, part ? [part.id] : lineIds);
     if (from.lines.length === 0) removeOrder(s, from.id, to.id);
     return true;
   },
@@ -630,11 +674,14 @@ export const rules = {
   /**
    * Money that has been taken is always recorded, even if the bill was paid or voided on another device a
    * moment before. It can then be seen and refunded; leaving it out would make the drawer wrong.
+   * `parts` is what it was for, when the bill is split by item: one of two colas becomes a line of its own.
    */
-  addPayment(s: PosData, x: Ctx, orderId: string, p: Omit<Payment, "id" | "at">): void {
+  addPayment(s: PosData, x: Ctx, orderId: string, p: Omit<Payment, "id" | "at"> & { parts?: LinePart[] }): void {
     const o = findOrder(s, orderId);
     if (!o) return;
-    o.payments.push({ ...p, id: x.uid(), at: x.now });
+    const { parts, ...paid } = p;
+    const lineIds = parts?.flatMap((y) => portion(s, x, o, y.lineId, y.qty)?.id ?? []);
+    o.payments.push({ ...paid, ...(lineIds?.length ? { lineIds } : {}), id: x.uid(), at: x.now });
     if (o.status === "void") {
       o.status = "paid";
       o.closedAt = x.now;
@@ -748,7 +795,7 @@ export const rules = {
         if (!itemName) continue;
         const exists = s.items.find((y) => y.categoryId === cat.id && y.name.toLowerCase() === itemName.toLowerCase());
         if (exists) {
-          exists.price = it.price;
+          if (it.price > 0) exists.price = it.price; // a dish pasted without a price keeps the one it has
           // An import never takes allergen information away; it can only add to it.
           exists.allergens = [...new Set([...exists.allergens, ...it.allergens])];
         } else {
@@ -788,6 +835,19 @@ export const rules = {
     const open = s.shifts.find((y) => y.staffId === staffId && y.end == null);
     if (dir === "out" && open) open.end = x.now;
     if (dir === "in" && !open) s.shifts.push({ id: x.uid(), staffId, start: x.now, end: null });
+  },
+
+  /** Puts right a time someone forgot, or got wrong. `end` is null while they are still working. */
+  saveShift(s: PosData, _x: Ctx, id: string, start: number, end: number | null): void {
+    const sh = s.shifts.find((y) => y.id === id);
+    if (!sh || (end !== null && end < start)) return;
+    if (end === null && s.shifts.some((y) => y.id !== id && y.staffId === sh.staffId && y.end == null)) return;
+    sh.start = start;
+    sh.end = end;
+  },
+
+  deleteShift(s: PosData, _x: Ctx, id: string): void {
+    s.shifts = s.shifts.filter((y) => y.id !== id);
   },
 
   saveGuest(s: PosData, _x: Ctx, g: Guest, keys: string[] | null): void {
@@ -883,10 +943,10 @@ export const rules = {
 
   updateSettings(s: PosData, _x: Ctx, patch: Partial<Settings>): void {
     const from = s.settings.currency;
+    const stations = s.settings.stations;
     Object.assign(s.settings, patch);
     if (patch.currency) rescaleMoney(s, from, patch.currency);
-    // A category sending to a station that no longer exists sends to the first one.
-    if (patch.stations) for (const c of s.categories) if (!s.settings.stations.includes(c.station)) c.station = s.settings.stations[0];
+    if (patch.stations) moveStations(s, stations);
     refreshOpenPricing(s);
   },
 

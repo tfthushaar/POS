@@ -197,6 +197,26 @@ export function ticketsFor(
     });
 }
 
+/**
+ * Rows that say the same thing as one row, for paper and for the kitchen: two colas paid for by two people are
+ * still "2 Cola". `same` gives what has to match, and `all` holds the rows that went into each.
+ */
+export function together<T extends { qty: number }>(list: T[], same: (row: T) => unknown): (T & { all: T[] })[] {
+  const rows = new Map<string, T & { all: T[] }>();
+  for (const x of list) {
+    const key = JSON.stringify(same(x));
+    const row = rows.get(key);
+    if (row) {
+      row.qty += x.qty;
+      row.all.push(x);
+    } else rows.set(key, { ...x, all: [x] });
+  }
+  return [...rows.values()];
+}
+
+/** What a kitchen ticket lists. */
+export const ticketRows = (t: Ticket) => together(t.items, (i) => [i.name, i.mods, i.note, i.voided, t.status === "new" && i.done]);
+
 /** Words a guest might use for an allergen, so a free-text allergy note can be matched to items. */
 const ALLERGY_WORDS: Record<string, string[]> = {
   celery: ["celery", "celeriac"],

@@ -3,6 +3,7 @@ import { BY_GUEST } from "./rules";
 import type { Category, Day, Order, PayMethod, Shift, Staff } from "./types";
 
 export interface HoursRow {
+  id: string;
   name: string;
   start: number;
   end: number | null;
@@ -23,7 +24,7 @@ export function dayShifts(day: Day, days: Day[], shifts: Shift[], staff: Staff[]
     .map((s) => {
       const person = staff.find((p) => p.id === s.staffId);
       const hours = Math.max(0, ((s.end ?? now) - s.start) / 3600_000);
-      return { name: person?.name ?? "Former staff", start: s.start, end: s.end, hours, cost: Math.round(hours * (person?.rate ?? 0)) };
+      return { id: s.id, name: person?.name ?? "Former staff", start: s.start, end: s.end, hours, cost: Math.round(hours * (person?.rate ?? 0)) };
     });
 }
 

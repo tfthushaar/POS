@@ -5,9 +5,9 @@ import { createPortal } from "react-dom";
 import { create } from "zustand";
 import { now } from "@/lib/clock";
 import { amount, money } from "@/lib/money";
-import { clock, orderLabel, plural, TYPE_LABEL } from "@/lib/orders";
+import { clock, orderLabel, plural, ticketRows, together, TYPE_LABEL } from "@/lib/orders";
 import { usePos, useTicketClashes } from "@/lib/store";
-import { computeTotals, lineGross, splitTax } from "@/lib/totals";
+import { computeTotals, lineGross, lineUnit, splitTax } from "@/lib/totals";
 import { COURSES, type Order, type Ticket } from "@/lib/types";
 
 const usePrint = create<{ node: ReactNode; seq: number; paper: "roll" | "page" }>(() => ({ node: null, seq: 0, paper: "roll" }));
@@ -69,13 +69,13 @@ export function Receipt({ order }: { order: Order }) {
       {order.customer.phone && <div>{order.customer.phone}</div>}
       {order.type === "delivery" && order.customer.address && <div>{order.customer.address}</div>}
       <hr />
-      {order.lines.map((l) => (
+      {together(order.lines, (l) => [l.name, l.mods, lineUnit(l), !!l.voided, !!l.comp]).map((l) => (
         <div key={l.id}>
           <div className="r">
             <span>
               {l.qty} {l.name}
             </span>
-            <span>{l.voided ? "void" : l.comp ? "free" : amount(lineGross(l), fmt)}</span>
+            <span>{l.voided ? "void" : l.comp ? "free" : amount(l.all.reduce((s, x) => s + lineGross(x), 0), fmt)}</span>
           </div>
           {l.mods.map((m) => (
             <div key={m.id} className="ind">
@@ -198,7 +198,7 @@ export function KitchenSlip({ ticket }: { ticket: Ticket }) {
       )}
       {ticket.allergy && <div className="box-inv">ALLERGY: {ticket.allergy}</div>}
       <hr />
-      {ticket.items.map((i) => (
+      {ticketRows(ticket).map((i) => (
         <div key={i.lineId} style={{ fontSize: 13 }}>
           <div className="b">
             {i.voided ? "VOID " : ""}

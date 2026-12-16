@@ -10,6 +10,7 @@ import { useMe } from "@/lib/session";
 import { usePos } from "@/lib/store";
 import { COURSES } from "@/lib/types";
 import { approve } from "./Approval";
+import { typing } from "./motion";
 import { Modal, Seg, toast, useFmt } from "./ui";
 
 type Read = ReadMenuResult["categories"];
@@ -60,7 +61,7 @@ export default function MenuImport({ onClose }: { onClose: () => void }) {
   async function save(replace: boolean) {
     if (!read) return;
     if (replace) {
-      const ok = await approve({ title: "Replace the whole menu?", detail: "Every category and item now on the menu is removed first. Past orders keep their details.", reasons: [], needManager: true, confirm: true, okLabel: "Replace", me });
+      const ok = await approve({ title: "Replace the whole menu?", detail: "Every category and item now on the menu is removed first. Past orders keep their details.", reasons: [], needManager: true, confirm: true, okLabel: "Replace", hold: 1400, me });
       if (!ok) return;
     }
     usePos.getState().importMenu(
@@ -75,70 +76,81 @@ export default function MenuImport({ onClose }: { onClose: () => void }) {
     const count = read.reduce((n, c) => n + c.items.length, 0);
     const set = (ci: number, patch: Partial<Read[number]>) => setRead(read.map((c, j) => (j === ci ? { ...c, ...patch } : c)));
     return (
-      <Modal title="Check the menu" sub={`${plural(read.length, "category", "categories")}, ${plural(count, "item")}. Remove anything that is not right.`} onClose={onClose} wide>
+      <Modal
+        title="Check the menu"
+        sub={`${plural(read.length, "category", "categories")}, ${plural(count, "dish", "dishes")}. Remove anything that is not right.`}
+        onClose={onClose}
+        wide
+        foot={
+          <>
+            <button type="button" className="btn lg" onClick={() => setRead(null)}>
+              Back
+            </button>
+            {hasMenu && (
+              <button type="button" className="btn lg" disabled={!count} onClick={() => void save(true)}>
+                Replace the menu
+              </button>
+            )}
+            <button type="button" className="btn primary lg" disabled={!count} onClick={() => void save(false)}>
+              Add {plural(count, "dish", "dishes")}
+            </button>
+          </>
+        }
+      >
         <div className="note">
           {plain && "Some of this was read without AI, so check names and prices. "}
-          Allergens are only filled in where your menu text names them. Check every item in Setup, Menu before you serve it.
+          Allergens are only filled in where your menu text names them. Check every dish before you serve it.
         </div>
         {read.map((c, ci) => (
-          <div key={ci} className="col" style={{ gap: 6 }}>
-            <div className="row wrap" style={{ gap: 8 }}>
-              <input className="input" style={{ maxWidth: 240 }} value={c.name} onChange={(e) => set(ci, { name: e.target.value })} aria-label="Category name" />
-              {stations.length > 1 && <Seg value={c.station} onChange={(station) => set(ci, { station })} options={stations.map((s) => ({ value: s, label: s }))} />}
-              {coursing && (
-                <select className="select" style={{ width: 150 }} value={c.course} onChange={(e) => set(ci, { course: Number(e.target.value) })} aria-label="Course">
-                  {COURSES.map((name, i) => (
-                    <option key={name} value={i}>{name}</option>
-                  ))}
-                </select>
-              )}
-              <button className="btn ghost sm" onClick={() => setRead(read.filter((_, j) => j !== ci))}>
+          <div key={ci} className="col">
+            <div className="row">
+              <input className="input strong grow" value={c.name} onChange={(e) => set(ci, { name: e.target.value })} aria-label="Category name" />
+              <button type="button" className="btn ghost sm" aria-label={`Remove ${c.name}`} onClick={() => setRead(read.filter((_, j) => j !== ci))}>
                 Remove
               </button>
             </div>
-            <table className="data">
-              <tbody>
-                {c.items.map((i, ii) => (
-                  <tr key={ii}>
-                    <td>{i.name}</td>
-                    <td className="mute small">{i.allergens.join(", ")}</td>
-                    <td className="num right" style={{ width: 90 }}>{i.price > 0 ? money(minor(i.price), fmt) : <span className="mute">No price</span>}</td>
-                    <td className="right" style={{ width: 80 }}>
-                      <button className="btn ghost sm" onClick={() => set(ci, { items: c.items.filter((_, j) => j !== ii) })}>
-                        Remove
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            {(stations.length > 1 || coursing) && (
+              <div className="row wrap">
+                {stations.length > 1 && <Seg label="Sends to" value={c.station} onChange={(station) => set(ci, { station })} options={stations.map((s) => ({ value: s, label: s }))} />}
+                {coursing && <Seg<number> label="Course" value={c.course} onChange={(course) => set(ci, { course })} options={COURSES.map((name, i) => ({ value: i, label: name }))} />}
+              </div>
+            )}
+            <div className="list">
+              {c.items.map((i, ii) => (
+                <div key={ii} className="list-row two">
+                  <span>
+                    {i.name}
+                    {i.allergens.length > 0 && <span className="row-note">{i.allergens.join(", ")}</span>}
+                  </span>
+                  <span className="row">
+                    {i.price > 0 ? <span className="num">{money(minor(i.price), fmt)}</span> : <span className="mute">No price</span>}
+                    <button type="button" className="btn ghost sm" aria-label={`Remove ${i.name}`} onClick={() => (c.items.length > 1 ? set(ci, { items: c.items.filter((_, j) => j !== ii) }) : setRead(read.filter((_, j) => j !== ci)))}>
+                      Remove
+                    </button>
+                  </span>
+                </div>
+              ))}
+            </div>
           </div>
         ))}
-        <div className="row wrap">
-          <button className="btn lg" onClick={() => setRead(null)}>
-            Back
-          </button>
-          {hasMenu && (
-            <button className="btn lg" disabled={!count} onClick={() => void save(true)}>
-              Replace the whole menu
-            </button>
-          )}
-          <button className="btn primary lg grow" disabled={!count} onClick={() => void save(false)}>
-            {hasMenu ? `Add ${plural(count, "item")} to the menu` : `Add ${plural(count, "item")}`}
-          </button>
-        </div>
       </Modal>
     );
   }
 
   return (
-    <Modal title="Import a menu" sub="Copy your menu from your website, a PDF or a document, and paste it here." onClose={onClose}>
-      <textarea className="textarea" autoFocus rows={10} maxLength={LIMITS.menuText} value={text} onChange={(e) => setText(e.target.value)} placeholder={"Starters\nSoup of the day  6.50\nSalt and pepper squid  8.50\n\nMains\nFish and chips  16.50"} />
+    <Modal
+      title="Paste your menu"
+      sub="Copy it from your website, a PDF or a document. Names, prices and categories are read for you to check."
+      onClose={onClose}
+      foot={
+        <button type="button" className="btn primary lg" disabled={!text.trim() || busy} onClick={() => void readMenu()}>
+          {busy ? "Reading the menu" : "Read the menu"}
+        </button>
+      }
+    >
+      <textarea className="textarea" aria-label="Your menu" autoFocus={typing()} rows={10} maxLength={LIMITS.menuText} value={text} onChange={(e) => setText(e.target.value)} placeholder={"Starters\nSoup of the day  6.50\nSalt and pepper squid  8.50\n\nMains\nFish and chips  16.50"} />
       {!ai && <span className="mute small">Each item on its own line with its price at the end. A line with no price starts a new category.</span>}
       {error && <div className="note">{error}</div>}
-      <button className="btn primary lg" disabled={!text.trim() || busy} onClick={() => void readMenu()}>
-        {busy ? "Reading the menu" : "Read the menu"}
-      </button>
     </Modal>
   );
 }

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { now } from "@/lib/clock";
 import { watchProblems } from "@/lib/problems";
 import { useDevice } from "@/lib/device";
@@ -18,10 +18,11 @@ import { GuestAlerts, InboxButton, InboxHost, useWaiting } from "./Inbox";
 import PinPad from "./PinPad";
 import { PrintHost } from "./Print";
 import { BUILD } from "@/lib/sync-types";
-import { Field, Modal, toast, ToastHost } from "./ui";
+import { layered, PHONE, useGlide, useMedia } from "./motion";
+import { Field, Menu, Modal, Side, toast, ToastHost, Toggle } from "./ui";
 import Welcome, { Page } from "./Welcome";
 
-const NAV: { href: string; label: string; roles: Role[] }[] = [
+const NAV: (Screen & { roles: Role[] })[] = [
   { href: "/order", label: "Order", roles: ["manager", "server"] },
   { href: "/tables", label: "Tables", roles: ["manager", "server"] },
   { href: "/kitchen", label: "Kitchen", roles: ["manager", "server", "kitchen"] },
@@ -61,6 +62,8 @@ export default function Shell({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
+    // The strip around the page, where a phone shows the time, belongs to it as well.
+    for (const m of document.querySelectorAll("meta[name=theme-color]")) m.setAttribute("content", theme === "dark" ? "#131313" : "#ffffff");
   }, [theme]);
 
   // Lets the till open with no internet once it has been loaded here before.
@@ -113,35 +116,116 @@ export default function Shell({ children }: { children: ReactNode }) {
   return (
     <>
       <div className="app">
-        <header className="bar">
-          <div className="brand">{businessName}</div>
-          <nav className="nav">
-            {links.map((l) => (
-              <Link key={l.href} href={l.href} className={within(pathname, l.href) ? "on" : ""}>
-                {l.label}
-              </Link>
-            ))}
-          </nav>
-          <div className="who">
-            {me.role !== "kitchen" && <InboxButton />}
-            <LinkState />
-            {(DEMO || demo) && me.role !== "kitchen" && (
-              <button className="btn sm" onClick={openGuide}>
-                What to try
-              </button>
-            )}
-            <span className="name mute small">
-              {me.name} · {ROLE_LABEL[me.role]}
-            </span>
-            <button className="btn ghost sm" onClick={() => useSession.getState().signOut()}>
-              Lock
-            </button>
-          </div>
-        </header>
+        <Bar me={me} name={businessName} links={links} guide={(DEMO || demo) && me.role !== "kitchen"} />
         <main className="main">{allowed ? children : null}</main>
       </div>
       {hosts}
     </>
+  );
+}
+
+interface Screen {
+  href: string;
+  label: string;
+}
+
+/** Where you are, where else you can go, and who is signed in. A phone keeps all but the first in a sidebar. */
+function Bar({ me, name, links, guide }: { me: Staff; name: string; links: Screen[]; guide: boolean }) {
+  const pathname = usePathname();
+  const phone = useMedia(PHONE);
+  const tight = useMedia("(max-width: 860px), (max-height: 500px)"); // no room for Lock beside the name
+  const here = links.find((l) => within(pathname, l.href));
+  const nav = useGlide<HTMLElement>(`${here?.href}/${links.length}/${phone}`);
+  const [open, setOpen] = useState(false);
+  const close = useCallback(() => setOpen(false), []);
+  const theme = useDevice((s) => s.theme);
+  const setTheme = useDevice((s) => s.setTheme);
+  const onDuty = usePos((s) => s.shifts.some((x) => x.staffId === me.id && x.end == null));
+  const locale = usePos((s) => s.settings.locale);
+  const lock = () => useSession.getState().signOut();
+  const punch = () => toast(`Clocked ${usePos.getState().clock(me.id)} at ${clock(now(), locale)}`);
+  const dark = theme === "dark";
+
+  return (
+    <header className="bar">
+      {phone ? (
+        <button type="button" className="btn ghost bars" aria-haspopup="dialog" aria-label={`Menu. You are on ${here?.label ?? "the till"}`} onClick={() => setOpen(true)}>
+          {here?.label}
+        </button>
+      ) : (
+        <>
+          <div className="brand cut">{name}</div>
+          <nav className="nav glide" ref={nav} aria-label="Screens">
+            {links.map((l) => (
+              <Link key={l.href} href={l.href} className={l === here ? "on" : ""} aria-current={l === here ? "page" : undefined}>
+                {l.label}
+              </Link>
+            ))}
+          </nav>
+        </>
+      )}
+      <div className="who">
+        {me.role !== "kitchen" && <InboxButton />}
+        <LinkState />
+        {guide && (
+          <button type="button" className="btn sm" onClick={openGuide}>
+            What to try
+          </button>
+        )}
+        {!phone && (
+          <>
+            <Menu
+              className="ghost sm"
+              label={me.name}
+              title={`${me.name}, ${ROLE_LABEL[me.role]}`}
+              items={[
+                { label: onDuty ? "Clock out" : "Clock in", run: punch },
+                { label: dark ? "Light screen" : "Dark screen", run: () => setTheme(dark ? "light" : "dark") },
+                ...(tight ? [{ label: "Lock", note: "The next person signs in with their PIN", run: lock }] : []),
+              ]}
+            />
+            {!tight && (
+              <button type="button" className="btn ghost sm" onClick={lock}>
+                Lock
+              </button>
+            )}
+          </>
+        )}
+      </div>
+
+      {open && (
+        <Side
+          title={name}
+          sub={`${me.name} · ${ROLE_LABEL[me.role]}`}
+          onClose={close}
+          foot={
+            <>
+              <div className="side-row">
+                <div className="grow">
+                  <Toggle on={dark} onChange={(v) => setTheme(v ? "dark" : "light")}>
+                    Dark screen
+                  </Toggle>
+                </div>
+              </div>
+              <button type="button" className="side-row" onClick={() => { close(); punch(); }}>
+                {onDuty ? "Clock out" : "Clock in"}
+              </button>
+              <button type="button" className="side-row" onClick={lock}>
+                Lock
+              </button>
+            </>
+          }
+        >
+          <nav aria-label="Screens">
+            {links.map((l) => (
+              <Link key={l.href} href={l.href} className="side-row" aria-current={l === here ? "page" : undefined} onClick={close}>
+                {l.label}
+              </Link>
+            ))}
+          </nav>
+        </Side>
+      )}
+    </header>
   );
 }
 
@@ -164,7 +248,7 @@ function LinkState() {
   }
   if (update) {
     return (
-      <button className="btn sm" onClick={() => location.reload()}>
+      <button type="button" className="btn sm" onClick={() => location.reload()}>
         Update
       </button>
     );
@@ -191,7 +275,7 @@ function useUpdate(ready: boolean) {
       const { staffId, orderId } = useSession.getState();
       const quiet = Date.now() - last;
       const wait = usePos.getState().currentDayId ? 4 * 3600_000 : staffId ? 180_000 : 10_000;
-      if (!online || orderId || quiet < wait || document.querySelector(".modal")) return;
+      if (!online || orderId || quiet < wait || layered()) return;
       if (sessionStorage.getItem("pos-updated") === update) return;
       sessionStorage.setItem("pos-updated", update);
       location.reload();
@@ -271,6 +355,7 @@ function Lock() {
             <div className="roles">
               {staff.filter((s) => staff.find((x) => x.role === s.role) === s).map((s) => (
                 <button
+                  type="button"
                   key={s.id}
                   className="btn"
                   onClick={() => {
@@ -290,7 +375,7 @@ function Lock() {
           </div>
         )}
         <div className="col" style={{ alignItems: "center", gap: 4 }}>
-          <div className="h1">{name}</div>
+          <h1 className="h1">{name}</h1>
           <div className={said ? "strong" : "mute"} role="status">
             {said ?? (clocking ? "Enter your PIN to clock in or out" : "Enter your PIN")}
           </div>
@@ -312,6 +397,7 @@ function Lock() {
         />
         <div className="row wrap" style={{ justifyContent: "center" }}>
           <button
+            type="button"
             className="btn ghost"
             onClick={() => {
               setClocking(!clocking);
@@ -321,7 +407,7 @@ function Lock() {
             {clocking ? "Back to sign in" : "Clock in or out"}
           </button>
           {!demo && !clocking && (
-            <button className="btn ghost" onClick={() => setForgot(true)}>
+            <button type="button" className="btn ghost" onClick={() => setForgot(true)}>
               Forgot PIN
             </button>
           )}
@@ -337,7 +423,7 @@ function Lock() {
           </div>
         )}
         {demo && !venue && !DEMO && (
-          <button className="link" onClick={openWelcome}>
+          <button type="button" className="link" onClick={openWelcome}>
             Set up my own restaurant
           </button>
         )}

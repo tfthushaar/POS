@@ -33,6 +33,13 @@ export const useSession = create<Session>()(
   ),
 );
 
+/** Runs when the person signed in leaves or the screen locks itself, so nothing they had open is left for the next one. */
+export function onSignOut(run: () => void) {
+  useSession.subscribe((s, was) => {
+    if (was.staffId && s.staffId !== was.staffId) run();
+  });
+}
+
 export function useMe(): Staff | null {
   const id = useSession((s) => s.staffId);
   return usePos((s) => s.staff.find((x) => x.id === id) ?? null);

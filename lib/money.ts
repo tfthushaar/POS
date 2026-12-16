@@ -67,6 +67,24 @@ export function toMajorInput(minor: number, currency: string): string {
   return (minor / 10 ** exp).toFixed(exp);
 }
 
+/** The notes and coins a drawer holds, largest first, for counting it. Other currencies are counted as one number. */
+export const CASH: Record<string, number[]> = {
+  GBP: [50, 20, 10, 5, 2, 1, 0.5, 0.2, 0.1, 0.05, 0.02, 0.01],
+  EUR: [100, 50, 20, 10, 5, 2, 1, 0.5, 0.2, 0.1, 0.05, 0.02, 0.01],
+  USD: [100, 50, 20, 10, 5, 1, 0.25, 0.1, 0.05, 0.01],
+  INR: [500, 200, 100, 50, 20, 10, 5, 2, 1],
+  AUD: [100, 50, 20, 10, 5, 2, 1, 0.5, 0.2, 0.1, 0.05],
+  SGD: [100, 50, 10, 5, 2, 1, 0.5, 0.2, 0.1, 0.05],
+  AED: [500, 200, 100, 50, 20, 10, 5, 1, 0.5, 0.25],
+  JPY: [10000, 5000, 1000, 500, 100, 50, 10, 5, 1],
+};
+
+/** A note or a coin as people write it: £20, £0.50. */
+export function coin(major: number, fmt: MoneyFmt): string {
+  const digits = major < 1 ? 2 : 0;
+  return new Intl.NumberFormat(fmt.locale, { style: "currency", currency: fmt.currency, minimumFractionDigits: digits, maximumFractionDigits: digits }).format(major);
+}
+
 /** Converts minor units between currencies of different exponent while keeping the face value. */
 export function rescale(minor: number, from: string, to: string): number {
   const diff = currencyExponent(to) - currencyExponent(from);

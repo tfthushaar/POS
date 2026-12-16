@@ -7,6 +7,7 @@ import { REGIONS } from "@/lib/regions";
 import { createSeed, newRestaurant } from "@/lib/seed";
 import { useSession } from "@/lib/session";
 import type { Region } from "@/lib/regions";
+import { selectAll } from "./motion";
 import { printNode } from "./Print";
 import { Field, toast } from "./ui";
 
@@ -64,15 +65,16 @@ export default function Welcome() {
     return (
       <Page title="Welcome" sub="A calm, simple till for restaurants, cafes and bars.">
         <div className="col" style={{ gap: 10 }}>
-          <button className="btn primary lg" onClick={() => setStep("name")}>
+          <button type="button" className="btn primary lg" onClick={() => setStep("name")}>
             Set up my restaurant
           </button>
           {sync && (
-            <button className="btn lg" onClick={() => setStep("join")}>
+            <button type="button" className="btn lg" onClick={() => setStep("join")}>
               Join my restaurant with a code
             </button>
           )}
           <button
+            type="button"
             className="btn lg"
             onClick={() => {
               if (!hasData()) replaceAll(createSeed());
@@ -125,7 +127,7 @@ export default function Welcome() {
       <Question step={at} title="How many tables do you have?" sub="They are numbered from 1. Names and seats can be changed later." onBack={back} ok onNext={() => setStep("menu")}>
         <div className="row" style={{ justifyContent: "center", gap: 20, padding: "8px 0" }}>
           <button type="button" className="btn lg" style={{ width: 64 }} aria-label="One less" disabled={tables === 0} onClick={() => setTables(tables - 1)}>
-            -
+            &minus;
           </button>
           <input
             className="input num tall"
@@ -134,7 +136,7 @@ export default function Welcome() {
             aria-label="Tables"
             value={tables}
             onChange={(e) => setTables(Math.min(200, Number(e.target.value.replace(/\D/g, "")) || 0))}
-            onFocus={(e) => e.target.select()}
+            onFocus={selectAll}
           />
           <button type="button" className="btn lg" style={{ width: 64 }} aria-label="One more" disabled={tables === 200} onClick={() => setTables(tables + 1)}>
             +
@@ -149,10 +151,10 @@ export default function Welcome() {
     return (
       <Page title="Start with a menu" sub="You can paste your own menu in a moment and it is read for you." step={at} onBack={back}>
         <div className="col" style={{ gap: 10 }}>
-          <button className="btn primary lg" disabled={busy} onClick={() => void finish("empty")}>
+          <button type="button" className="btn primary lg" disabled={busy} onClick={() => void finish("empty")}>
             {busy ? "Setting up" : "I will add my own menu"}
           </button>
-          <button className="btn lg" disabled={busy} onClick={() => void finish("example")}>
+          <button type="button" className="btn lg" disabled={busy} onClick={() => void finish("example")}>
             Use an example menu for now
           </button>
         </div>
@@ -164,10 +166,10 @@ export default function Welcome() {
     <Page title={`${name.trim()} is ready`} sub={recovery ? "It is saved online, so other tablets and phones can join." : undefined}>
       {recovery && <RecoveryCode code={recovery} business={name.trim()} />}
       <div className="col" style={{ gap: 10 }}>
-        <button className="btn primary lg" onClick={() => open("/setup")}>
+        <button type="button" className="btn primary lg" onClick={() => open("/setup")}>
           See what to do next
         </button>
-        <button className="btn lg" onClick={() => open("/order")}>
+        <button type="button" className="btn lg" onClick={() => open("/order")}>
           Go to the till
         </button>
       </div>
@@ -178,12 +180,13 @@ export default function Welcome() {
 /** The long code that opens the restaurant again when every device is gone. Shown once. */
 export function RecoveryCode({ code, business }: { code: string; business: string }) {
   return (
-    <div className="col" style={{ gap: 8, border: "1px solid var(--fg)", borderRadius: "var(--r)", padding: 14 }}>
+    <div className="col keep">
       <div className="strong">Write down this recovery code</div>
       <div className="num code-text">{code}</div>
       <div className="mute small">If every device is lost or broken, this opens your restaurant on a new one. Keep it somewhere safe, not on the till.</div>
       <div className="row">
         <button
+          type="button"
           className="btn sm"
           onClick={() =>
             navigator.clipboard.writeText(code).then(
@@ -195,6 +198,7 @@ export function RecoveryCode({ code, business }: { code: string; business: strin
           Copy
         </button>
         <button
+          type="button"
           className="btn sm"
           onClick={() =>
             printNode(
@@ -307,7 +311,7 @@ export function Page(props: { title: string; sub?: string; step?: number; onBack
             {props.step !== undefined && <span className="mute small">{`${props.step + 1} of ${ORDER.length}`}</span>}
           </div>
         )}
-        <div className="col" style={{ gap: 4 }}>
+        <div className="col tight">
           <h1 className="h1">{props.title}</h1>
           {props.sub && <div className="mute">{props.sub}</div>}
         </div>

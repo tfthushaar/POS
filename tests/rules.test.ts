@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { apply, oldDays, type Op, type RuleArgs, type RuleName, type RuleResult } from "@/lib/rules";
 import { newRestaurant } from "@/lib/seed";
-import { computeTotals } from "@/lib/totals";
+import { computeTotals, shareOfLines } from "@/lib/totals";
 import type { PosData } from "@/lib/types";
 
 const DAY = 86400_000;
@@ -325,5 +325,163 @@ describe("guests and privacy", () => {
     t.run("addPayment", o, { method: "card", amount: computeTotals(t.order(o)).total, tip: 0, tendered: null, by: t.manager });
     t.run("deleteGuest", t.s.guests[0].id);
     expect(JSON.stringify(t.s)).not.toContain("07700900111");
+  });
+});
+
+describe("kitchen stations", () => {
+  /** A bar drink on the way and another not sent yet, before the list of stations changes. */
+  function drinks() {
+    const t = till();
+    t.run("updateSettings", { stations: ["Kitchen", "Bar"] });
+    t.run("openDay", 0, t.manager, true);
+    const bar = t.s.categories.find((c) => c.station === "Bar")!;
+    const drink = t.s.items.find((i) => i.categoryId === bar.id && !i.modifierGroupIds.length)!;
+    const o = t.run("createOrder", { type: "takeaway", tableId: null, guests: 1 }, t.manager)!;
+    t.run("addLines", o, [line(drink.id)]);
+    t.run("send", o, t.order(o).lines.map((l) => l.id));
+    t.run("addLines", o, [line(drink.id, 2)]);
+    const where = () => new Set([t.s.categories.find((c) => c.id === bar.id)!.station, ...t.s.tickets.map((x) => x.station), ...t.order(o).lines.map((l) => l.station)]);
+    return { t, where };
+  }
+
+  it("keep what they cook when they get a new name", () => {
+    const { t, where } = drinks();
+    expect([...where()]).toEqual(["Bar"]);
+    t.run("updateSettings", { stations: ["Kitchen", "Drinks"] });
+    expect([...where()]).toEqual(["Drinks"]);
+  });
+
+  it("stay as they are when the list is put in another order or grows", () => {
+    const { t, where } = drinks();
+    t.run("updateSettings", { stations: ["Bar", "Kitchen"] });
+    t.run("updateSettings", { stations: ["Grill", "Bar", "Kitchen"] });
+    expect([...where()]).toEqual(["Bar"]);
+  });
+
+  it("hand everything to the first one when they go, dishes already ordered too", () => {
+    const { t, where } = drinks();
+    t.run("updateSettings", { stations: ["Kitchen"] });
+    expect([...where()]).toEqual(["Kitchen"]);
+  });
+});
+
+describe("pasting a menu over one that is there", () => {
+  it("keeps the price of a dish that was pasted without one", () => {
+    const t = till();
+    const dish = plainItem(t);
+    const cat = t.s.categories.find((c) => c.id === dish.categoryId)!;
+    const paste = (price: number) => t.run("importMenu", [{ name: cat.name, station: cat.station, course: cat.course, items: [{ name: dish.name, price, allergens: [] }] }], false);
+    paste(0);
+    expect(t.item(dish.name).price).toBe(dish.price);
+    paste(1234);
+    expect(t.item(dish.name).price).toBe(1234);
+  });
+});
+
+describe("some of a line", () => {
+  const why = (by: string) => ({ reason: "Test", by, approvedBy: by, at: T0 });
+  /** Three of a dish at a table, with the kitchen. */
+  function three() {
+    const t = till();
+    t.run("openDay", 0, t.manager, true);
+    const dish = plainItem(t);
+    t.run("saveItem", { ...dish, stock: 10 }, ["stock"]);
+    const o = t.run("createOrder", { type: "dine-in", tableId: t.s.tables[0].id, guests: 2 }, t.manager)!;
+    t.run("addLines", o, [line(dish.id, 3)]);
+    t.run("send", o, t.order(o).lines.map((l) => l.id));
+    const first = t.order(o).lines[0].id;
+    const onTickets = () => t.s.tickets.flatMap((k) => k.items.map((i) => [i.qty, i.voided]));
+    return { t, o, dish, first, onTickets };
+  }
+
+  it("is voided by itself, on the bill, in stock and in the kitchen", () => {
+    const { t, o, dish, first, onTickets } = three();
+    const full = computeTotals(t.order(o)).total;
+    t.run("voidLine", o, first, why(t.manager), 1);
+    expect(t.order(o).lines.map((l) => [l.qty, !!l.voided])).toEqual([[2, false], [1, true]]);
+    expect(onTickets()).toEqual([[2, false], [1, true]]);
+    expect(t.item(dish.name).stock).toBe(8);
+    expect(computeTotals(t.order(o)).total).toBeCloseTo((full * 2) / 3, -1);
+  });
+
+  it("means all of it when as many, more or no number is said", () => {
+    for (const n of [3, 9, undefined, null]) {
+      const { t, o, first } = three();
+      t.run("voidLine", o, first, why(t.manager), n);
+      expect(t.order(o).lines).toHaveLength(1);
+      expect(t.order(o).lines[0].voided).toBeTruthy();
+    }
+  });
+
+  it("is given free by itself", () => {
+    const { t, o, first } = three();
+    t.run("compLine", o, first, why(t.manager), 2);
+    expect(t.order(o).lines.map((l) => [l.qty, !!l.comp])).toEqual([[1, false], [2, true]]);
+  });
+
+  it("moves to another table and takes its part of the ticket along", () => {
+    const { t, o, first } = three();
+    const b = t.run("createOrder", { type: "dine-in", tableId: t.s.tables[1].id, guests: 1 }, t.manager)!;
+    expect(t.run("moveLines", o, [first], b, 1)).toBe(true);
+    expect(t.order(o).lines.map((l) => l.qty)).toEqual([2]);
+    expect(t.order(b).lines.map((l) => l.qty)).toEqual([1]);
+    expect(t.s.tickets.map((k) => [k.orderId === b, k.items.map((i) => i.qty)])).toEqual([[false, [2]], [true, [1]]]);
+  });
+
+  it("is paid for by itself, and the last guest settles to the penny", () => {
+    const { t, o, first } = three();
+    const pay = (parts: { lineId: string; qty: number }[], amount: number) => t.run("addPayment", o, { method: "card", amount, tip: 0, tendered: null, by: t.manager, parts });
+    const one = shareOfLines(t.order(o), [{ lineId: first, qty: 1 }]);
+    pay([{ lineId: first, qty: 1 }], one);
+    const paid = t.order(o).payments[0];
+    expect(t.order(o).lines.map((l) => [l.qty, paid.lineIds!.includes(l.id)])).toEqual([[2, false], [1, true]]);
+    expect("parts" in paid).toBe(false);
+    // Part of what is paid for already stays paid for.
+    t.run("voidLine", o, "nothing", why(t.manager), 1);
+    pay([{ lineId: first, qty: 2 }], computeTotals(t.order(o)).balance);
+    expect(t.order(o).status).toBe("paid");
+    expect(computeTotals(t.order(o)).balance).toBe(0);
+  });
+
+  it("is never counted twice when two people act on the same dish at once", () => {
+    const { t, o, first } = three();
+    // Each device saw three and took payment for two: the second finds one left, and the money is all still recorded.
+    const part = [{ lineId: first, qty: 2 }];
+    const amount = shareOfLines(t.order(o), part);
+    const pay = () => t.run("addPayment", o, { method: "cash", amount, tip: 0, tendered: amount, by: t.manager, parts: part });
+    pay();
+    pay();
+    expect(t.order(o).lines.reduce((n, l) => n + l.qty, 0)).toBe(3);
+    expect(t.order(o).payments.map((p) => p.amount)).toEqual([amount, amount]);
+    expect(new Set(t.order(o).payments.flatMap((p) => p.lineIds)).size).toBe(2);
+    expect(t.order(o).status).toBe("paid");
+  });
+
+  it("still shows a guest their order as it is", () => {
+    const { t, o, first } = three();
+    t.run("updateSettings", { guestTables: true });
+    t.run("guestOrder", { id: "guest1", tableId: t.s.tables[0].id, name: "", phone: "", allergy: "", note: "", readyBy: null, lines: [line(plainItem(t).id, 2)] });
+    t.run("acceptGuestOrder", "guest1", t.manager);
+    const theirs = t.s.guestOrders[0].lineIds[0];
+    expect(theirs).not.toBe(first);
+    t.run("voidLine", o, theirs, why(t.manager), 1);
+    expect(t.s.guestOrders[0].lineIds).toHaveLength(2);
+  });
+});
+
+describe("hours", () => {
+  it("are put right, and never left with two open at once", () => {
+    const t = till();
+    t.run("clockTo", t.manager, "in");
+    const a = t.s.shifts[0];
+    t.run("saveShift", a.id, a.start - 3600_000, a.start + 3600_000);
+    expect(t.s.shifts[0]).toMatchObject({ start: a.start - 3600_000, end: a.start + 3600_000 });
+    t.run("saveShift", a.id, a.start, a.start - 1);
+    expect(t.s.shifts[0].end).toBe(a.start + 3600_000);
+    t.run("clockTo", t.manager, "in");
+    t.run("saveShift", a.id, a.start, null);
+    expect(t.s.shifts.filter((x) => x.end === null)).toHaveLength(1);
+    t.run("deleteShift", a.id);
+    expect(t.s.shifts).toHaveLength(1);
   });
 });

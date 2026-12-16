@@ -15,8 +15,10 @@ export const metadata: Metadata = {
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
-  maximumScale: 1,
-  themeColor: "#0b0b0b",
+  viewportFit: "cover",
+  themeColor: "#ffffff",
+  // When a phone's keyboard comes up, the page gets shorter instead of being covered by it.
+  interactiveWidget: "resizes-content",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

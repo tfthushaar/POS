@@ -2,20 +2,22 @@
 
 import { useEffect, useRef, useState } from "react";
 import { currencyExponent, money, toMajorInput, toMinor } from "@/lib/money";
-import { orderLabel } from "@/lib/orders";
+import { orderLabel, seated } from "@/lib/orders";
 import { useMe } from "@/lib/session";
 import { useOrder, usePos } from "@/lib/store";
 import { computeTotals, lineGross, shareOfLines } from "@/lib/totals";
-import type { PayMethod } from "@/lib/types";
+import type { LinePart, PayMethod } from "@/lib/types";
+import { selectAll } from "./motion";
 import { printNode, Receipt } from "./Print";
 import { QrCode } from "./QrCode";
-import { Modal, Seg, toast } from "./ui";
+import { Field, Modal, Seg, Stepper, toast } from "./ui";
 
 const METHOD_LABEL: Record<PayMethod, string> = { card: "Card", cash: "Cash", upi: "UPI", other: "Other" };
 
 type Split = "whole" | "equal" | "items";
+const MOST_WAYS = 30;
 
-export default function PayModal(props: { orderId: string; onClose: () => void; onDone: () => void }) {
+export default function PayModal(props: { orderId: string; onClose: () => void; onDone: () => void; onTables: () => void }) {
   const me = useMe()!;
   const order = useOrder(props.orderId);
   const tables = usePos((s) => s.tables);
@@ -23,8 +25,9 @@ export default function PayModal(props: { orderId: string; onClose: () => void; 
   const addPayment = usePos((s) => s.addPayment);
 
   const [split, setSplit] = useState<Split>("whole");
-  const [parts, setParts] = useState(2);
-  const [chosen, setPicked] = useState<string[]>([]);
+  // Shared equally almost always means by everyone at the table.
+  const [parts, setParts] = useState(order?.type === "dine-in" ? Math.min(MOST_WAYS, Math.max(2, order.guests)) : 2);
+  const [chosen, setPicked] = useState<LinePart[]>([]);
   const [method, setMethod] = useState<PayMethod>(settings.paymentMethods[0] ?? "card");
   const [tipPct, setTipPct] = useState<number | "custom">(0);
   const [tipText, setTipText] = useState("");
@@ -36,7 +39,11 @@ export default function PayModal(props: { orderId: string; onClose: () => void; 
   // Kept with the payments, so a bill half paid by item can be put down and finished later, on any device.
   const paidLines = order?.payments.flatMap((p) => p.lineIds ?? []) ?? [];
   // Someone may be paying for the same items on another device.
-  const picked = chosen.filter((id) => !paidLines.includes(id));
+  const picked = chosen.flatMap((p) => {
+    const left = paidLines.includes(p.lineId) ? 0 : (order?.lines.find((l) => l.id === p.lineId)?.qty ?? 0);
+    return left > 0 ? [{ ...p, qty: Math.min(p.qty, left) }] : [];
+  });
+  const pickedOf = (lineId: string) => picked.find((p) => p.lineId === lineId)?.qty ?? 0;
   const fmt = order ? { currency: order.pricing.currency, locale: order.pricing.locale } : { currency: "GBP", locale: "en-GB" };
   const m = (n: number) => money(n, fmt);
   const exp = 10 ** currencyExponent(fmt.currency);
@@ -49,7 +56,7 @@ export default function PayModal(props: { orderId: string; onClose: () => void; 
     if (split === "items") {
       // The last guest settles whatever is left, so rounding never strands a penny.
       const remaining = order.lines.filter((l) => lineGross(l) > 0 && !paidLines.includes(l.id));
-      if (remaining.length > 0 && remaining.every((l) => picked.includes(l.id))) return left;
+      if (remaining.length > 0 && remaining.every((l) => pickedOf(l.id) === l.qty)) return left;
       return Math.min(left, shareOfLines(order, picked));
     }
     return left;
@@ -87,7 +94,7 @@ export default function PayModal(props: { orderId: string; onClose: () => void; 
       tip,
       tendered: method === "cash" ? (tendered ? cash : charge) : null,
       by: me.id,
-      ...(split === "items" && amountText == null ? { lineIds: picked } : {}),
+      ...(split === "items" && amountText == null ? { parts: picked } : {}),
     });
     setLastChange(method === "cash" && tendered ? cash - charge : null);
     setPicked([]);
@@ -106,53 +113,60 @@ export default function PayModal(props: { orderId: string; onClose: () => void; 
 
   if (finished) {
     return (
-      <Modal title="Paid" sub={`${orderLabel(order, tables)} · #${order.number}`} onClose={props.onDone}>
-        <div className="col" style={{ alignItems: "center", gap: 4, padding: "12px 0" }}>
-          {lastChange != null && lastChange > 0 ? (
-            <>
-              <span className="label">Change</span>
-              <div className="done-big num">{m(lastChange)}</div>
-            </>
-          ) : (
-            <div className="done-big num">{m(totals.paid + totals.tip)}</div>
-          )}
+      <Modal
+        title="Paid"
+        sub={`${orderLabel(order, tables)} · #${order.number}`}
+        onClose={props.onDone}
+        foot={
+          <>
+            <button type="button" className="btn lg grow" onClick={() => printNode(<Receipt order={order} />)}>
+              Print receipt
+            </button>
+            {seated(order) ? (
+              <button type="button" className="btn primary lg" autoFocus onClick={props.onTables}>
+                Back to tables
+              </button>
+            ) : (
+              <button type="button" className="btn primary lg" autoFocus onClick={props.onDone}>
+                New order
+              </button>
+            )}
+          </>
+        }
+      >
+        <div className="col tight" style={{ alignItems: "center", padding: "12px 0" }}>
+          {lastChange != null && lastChange > 0 && <span className="label">Change</span>}
+          <div className="done-big num">{m(lastChange != null && lastChange > 0 ? lastChange : totals.paid + totals.tip)}</div>
           {totals.tip > 0 && <span className="mute small">Includes {m(totals.tip)} tip</span>}
-        </div>
-        <div className="row">
-          <button className="btn lg grow" onClick={() => printNode(<Receipt order={order} />)}>
-            Print receipt
-          </button>
-          <button className="btn primary lg grow" autoFocus onClick={props.onDone}>
-            New order
-          </button>
         </div>
       </Modal>
     );
   }
 
   const payable = order.lines.filter((l) => lineGross(l) > 0);
-  const methods = settings.paymentMethods;
   const paidSoFar = order.payments.length;
+  const short = method === "cash" && !!tendered && cash < charge;
 
   return (
-    <Modal title="Take payment" sub={`${orderLabel(order, tables)} · #${order.number}`} onClose={props.onClose} wide>
-      <div className="pay-top">
+    <Modal
+      title="Take payment"
+      sub={`${orderLabel(order, tables)} · #${order.number}`}
+      onClose={props.onClose}
+      wide
+      foot={
+        <button type="button" className="btn primary lg" disabled={due <= 0 || short} onClick={take}>
+          {due <= 0 ? "Choose what to pay" : short ? `Short by ${m(charge - cash)}` : `Take ${m(charge)}${tip ? ` with ${m(tip)} tip` : ""}`}
+        </button>
+      }
+    >
+      {/* Until something has been paid there is one number that matters. */}
+      <div className="pay-sum">
         <div>
-          <div className="label">Total</div>
-          <div className="big num">{m(totals.total)}</div>
-        </div>
-        <div>
-          <div className="label">Paid</div>
-          <div className="big num">{m(totals.paid)}</div>
-        </div>
-        <div>
-          <div className="label">Left to pay</div>
+          <div className="label">{paidSoFar ? "Left to pay" : "Total"}</div>
           <div className="big num">{m(totals.balance)}</div>
         </div>
-      </div>
-
-      <div className="between wrap row">
         <Seg<Split>
+          label="How to split the bill"
           value={split}
           onChange={(v) => {
             setSplit(v);
@@ -160,151 +174,123 @@ export default function PayModal(props: { orderId: string; onClose: () => void; 
           }}
           options={[
             { value: "whole", label: "Whole bill" },
-            { value: "equal", label: "Split equally" },
+            { value: "equal", label: "Equally" },
             { value: "items", label: "By item" },
           ]}
         />
-        {split === "equal" && (
-          <div className="row">
-            <span className="mute small">Ways</span>
-            <Seg<number>
-              value={parts}
-              onChange={(v) => {
-                setParts(v);
-                setAmountText(null);
-              }}
-              options={[2, 3, 4, 5, 6, 8].map((n) => ({ value: n, label: String(n) }))}
-            />
-          </div>
-        )}
       </div>
 
       {split === "equal" && (
-        <div className="mute small">
-          Guest {Math.min(paidSoFar + 1, parts)} of {parts} · {m(Math.ceil(totals.total / parts))} each
-        </div>
+        <Field group label={`Guest ${Math.min(paidSoFar + 1, parts)} of ${parts}, ${m(Math.ceil(totals.total / parts))} each`}>
+          <Stepper
+            tall
+            value={parts}
+            min={2}
+            max={MOST_WAYS}
+            less="One guest less"
+            more="One guest more"
+            onChange={(v) => {
+              setParts(v);
+              setAmountText(null);
+            }}
+          />
+        </Field>
       )}
 
       {split === "items" && (
-        <div className="col" style={{ gap: 0, border: "1px solid var(--line)", borderRadius: 6, maxHeight: 220, overflowY: "auto" }}>
-          {payable.map((l) => {
-            const done = paidLines.includes(l.id);
-            const on = picked.includes(l.id);
-            return (
-              <button
-                key={l.id}
-                type="button"
-                disabled={done}
-                className="between"
-                onClick={() => {
-                  setAmountText(null);
-                  setPicked(on ? picked.filter((x) => x !== l.id) : [...picked, l.id]);
-                }}
-                style={{
-                  padding: "10px 12px",
-                  border: 0,
-                  borderBottom: "1px solid var(--line)",
-                  background: on ? "var(--fg)" : "transparent",
-                  color: on ? "var(--bg)" : done ? "var(--faint)" : "inherit",
-                  textAlign: "left",
-                  textDecoration: done ? "line-through" : "none",
-                }}
-              >
-                <span>
-                  {l.qty} {l.name}
-                </span>
-                <span className="num">{m(lineGross(l))}</span>
-              </button>
-            );
-          })}
-          <div className="faint small" style={{ padding: "8px 12px" }}>
-            Service, tax and discounts are shared out in proportion.
+        <Field group label="Tap what this guest is paying for" hint={`${payable.some((l) => l.qty > 1) ? "Tap again for one more of the same. " : ""}Service, tax and discounts are shared out in proportion.`}>
+          <div className="suggest">
+            {payable.map((l) => {
+              const n = pickedOf(l.id);
+              const on = n > 0;
+              return (
+                <button
+                  key={l.id}
+                  type="button"
+                  className={on ? "on" : ""}
+                  aria-pressed={on}
+                  disabled={paidLines.includes(l.id)}
+                  onClick={() => {
+                    setAmountText(null);
+                    const rest = picked.filter((x) => x.lineId !== l.id);
+                    setPicked(n < l.qty ? [...rest, { lineId: l.id, qty: n + 1 }] : rest);
+                  }}
+                >
+                  <span>
+                    {on && l.qty > 1 ? `${n} of ${l.qty}` : l.qty} {l.name}
+                  </span>
+                  <span className="num">{m((lineGross(l) / l.qty) * (n || l.qty))}</span>
+                </button>
+              );
+            })}
           </div>
-        </div>
+        </Field>
       )}
 
-      <div className="cols" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: 20 }}>
-        <div className="col" style={{ gap: 14 }}>
-          <label className="field">
-            <span className="label">Amount</span>
-            <input
-              className="input num"
-              inputMode="decimal"
-              value={amountText ?? toMajorInput(suggested, fmt.currency)}
-              onChange={(e) => setAmountText(e.target.value)}
-              style={{ height: 48, fontSize: 18 }}
-            />
-          </label>
+      <div className="pay-two">
+        <Field group label="Paying by">
+          <Seg<PayMethod> block label="Paying by" value={method} onChange={setMethod} options={settings.paymentMethods.map((x) => ({ value: x, label: METHOD_LABEL[x] }))} />
+        </Field>
+        <Field label="Amount">
+          <input className="input num" inputMode="decimal" value={amountText ?? toMajorInput(suggested, fmt.currency)} onFocus={selectAll} onChange={(e) => setAmountText(e.target.value)} />
+        </Field>
 
-          {settings.tipsEnabled && (
-            <div className="col">
-              <span className="label">Tip</span>
-              <div className="choices">
-                <button type="button" className={`choice${tipPct === 0 ? " on" : ""}`} onClick={() => setTipPct(0)}>
-                  None
+        {method === "cash" && (
+          <Field group label="Cash received">
+            <div className="choices">
+              {cashQuick.map((v) => (
+                <button key={v} type="button" className={`choice num${tendered && cash === v ? " on" : ""}`} onClick={() => setTendered(toMajorInput(v, fmt.currency))}>
+                  {v === charge ? "Exact" : m(v)}
                 </button>
-                {settings.tipPresets.map((p) => (
-                  <button key={p} type="button" className={`choice${tipPct === p ? " on" : ""}`} onClick={() => setTipPct(p)}>
-                    {p}%
-                  </button>
-                ))}
-                <button type="button" className={`choice${tipPct === "custom" ? " on" : ""}`} onClick={() => setTipPct("custom")}>
-                  Other
+              ))}
+            </div>
+            <input className="input num" inputMode="decimal" aria-label="Cash received" placeholder="Or type the amount" value={tendered} onChange={(e) => setTendered(e.target.value)} />
+            {tendered && !short && (
+              <div className="between">
+                <span className="mute">Change to give</span>
+                <span className="num strong" style={{ fontSize: 20 }}>
+                  {m(change)}
+                </span>
+              </div>
+            )}
+          </Field>
+        )}
+
+        {settings.tipsEnabled && (
+          <Field group label="Tip">
+            <div className="choices">
+              <button type="button" className={`choice${tipPct === 0 ? " on" : ""}`} onClick={() => setTipPct(0)}>
+                None
+              </button>
+              {settings.tipPresets.map((p) => (
+                <button key={p} type="button" className={`choice num${tipPct === p ? " on" : ""}`} onClick={() => setTipPct(p)}>
+                  {p}%
                 </button>
-              </div>
-              {tipPct === "custom" && (
-                <input className="input num" inputMode="decimal" autoFocus placeholder="0.00" value={tipText} onChange={(e) => setTipText(e.target.value)} />
-              )}
+              ))}
+              <button type="button" className={`choice${tipPct === "custom" ? " on" : ""}`} onClick={() => setTipPct("custom")}>
+                Other
+              </button>
             </div>
-          )}
-        </div>
-
-        <div className="col" style={{ gap: 14 }}>
-          <div className="col">
-            <span className="label">Method</span>
-            <Seg<PayMethod> block value={method} onChange={setMethod} options={methods.map((x) => ({ value: x, label: METHOD_LABEL[x] }))} />
-          </div>
-
-          {method === "cash" && (
-            <div className="col">
-              <span className="label">Cash received</span>
-              <div className="choices">
-                {cashQuick.map((v) => (
-                  <button key={v} type="button" className="choice num" onClick={() => setTendered(toMajorInput(v, fmt.currency))}>
-                    {v === charge ? "Exact" : m(v)}
-                  </button>
-                ))}
-              </div>
-              <input className="input num" inputMode="decimal" placeholder="Or type the amount" value={tendered} onChange={(e) => setTendered(e.target.value)} />
-              {tendered && (
-                <div className="between">
-                  <span className="mute">{change >= 0 ? "Change" : "Short by"}</span>
-                  <span className="num strong" style={{ fontSize: 18 }}>
-                    {m(Math.abs(change))}
-                  </span>
-                </div>
-              )}
-            </div>
-          )}
-
-          {method === "upi" && <UpiQr upiId={settings.upiId} payee={settings.businessName} amount={charge} currency={fmt.currency} note={`Order ${order.number}`} />}
-          {method === "card" && <div className="note">Take the card on the terminal, then confirm here.</div>}
-        </div>
+            {tipPct === "custom" && (
+              <input className="input num" inputMode="decimal" aria-label="Tip" autoFocus placeholder="0.00" value={tipText} onChange={(e) => setTipText(e.target.value)} />
+            )}
+          </Field>
+        )}
       </div>
 
-      <button
-        className="btn primary lg block"
-        disabled={due <= 0 || (method === "cash" && !!tendered && cash < charge)}
-        onClick={take}
-      >
-        {due <= 0 ? "Choose what to pay" : `Take ${m(charge)}${tip ? ` incl. ${m(tip)} tip` : ""}`}
-      </button>
+      {method === "card" && <div className="mute small">Take the card on the terminal, then confirm here.</div>}
+      {method === "upi" && <UpiQr upiId={settings.upiId} payee={settings.businessName} amount={charge} currency={fmt.currency} note={`Order ${order.number}`} />}
 
-      {order.payments.length > 0 && (
-        <div className="col" style={{ gap: 4 }}>
-          <span className="label">Payments so far</span>
+      {paidSoFar > 0 && (
+        <div className="kv">
+          <div className="sub">
+            <span>Paid so far</span>
+            <span className="num">
+              {m(totals.paid)} of {m(totals.total)}
+            </span>
+          </div>
           {order.payments.map((p) => (
-            <div key={p.id} className="between small">
+            <div key={p.id} className="sub">
               <span>{METHOD_LABEL[p.method]}</span>
               <span className="num">
                 {m(p.amount)}

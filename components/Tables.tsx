@@ -1,16 +1,17 @@
 "use client";
 
 import { useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type KeyboardEvent } from "react";
 import { money } from "@/lib/money";
-import { now as timeNow } from "@/lib/clock";
+import { hhmm, now as timeNow } from "@/lib/clock";
 import { clock, elapsedMin, plural, samePhone, uid } from "@/lib/orders";
 import { useMe, useNow, useSession } from "@/lib/session";
 import { useCurrentDay, usePos } from "@/lib/store";
 import { computeTotals } from "@/lib/totals";
 import type { Booking, Table } from "@/lib/types";
 import { openInbox } from "./Inbox";
-import { Field, Modal, Seg, toast } from "./ui";
+import { PHONE, typing, useMedia, WIDE } from "./motion";
+import { Field, Menu, Modal, Seg, toast } from "./ui";
 
 type View = "floor" | "bookings";
 
@@ -20,20 +21,52 @@ function startOfDay(ts: number) {
   return d.getTime();
 }
 
+/**
+ * The floor, and who is expected. A large screen shows both at once, so seating a booking never means changing
+ * screens; a smaller one shows one or the other.
+ */
 export default function Tables() {
   const asked = useSearchParams().get("view");
   const [view, setView] = useState<View>("floor");
   useEffect(() => {
     if (asked === "bookings") setView("bookings");
   }, [asked]);
+  const wide = useMedia(WIDE);
+  const phone = useMedia(PHONE);
   const bookings = usePos((s) => s.bookings);
+  const tables = usePos((s) => s.tables);
+  const orders = usePos((s) => s.orders);
   const now = useNow(30_000);
   const today = startOfDay(now);
   const upcoming = bookings.filter((b) => (b.status === "booked" && startOfDay(b.at) === today) || b.status === "waiting").length;
+  const seated = orders.filter((o) => o.status === "open" && o.tableId);
+  const use = (
+    <span className="mute">
+      {new Set(seated.map((o) => o.tableId)).size} of {plural(tables.length, "table")} in use
+      {!phone && ` · ${plural(seated.reduce((n, o) => n + o.guests, 0), "guest")}`}
+    </span>
+  );
+
+  if (wide) {
+    return (
+      <div className="page">
+        <div className="hall with-day">
+          <div>
+            <div className="hall-top">{use}</div>
+            <Floor now={now} />
+          </div>
+          <div className="hall-side">
+            <Bookings now={now} />
+          </div>
+        </div>
+      </div>
+    );
+  }
   return (
     <div className="page">
       <div className="page-head">
         <Seg<View>
+          label="What to look at"
           value={view}
           onChange={setView}
           options={[
@@ -41,6 +74,7 @@ export default function Tables() {
             { value: "bookings", label: upcoming ? `Bookings ${upcoming}` : "Bookings" },
           ]}
         />
+        {view === "floor" && use}
       </div>
       {view === "floor" ? <Floor now={now} /> : <Bookings now={now} />}
     </div>
@@ -94,7 +128,6 @@ function Floor({ now }: { now: number }) {
 
   const open = orders.filter((o) => o.status === "open" && o.tableId);
   const byTable = new Map(open.map((o) => [o.tableId!, o]));
-  const seated = open.reduce((s, o) => s + o.guests, 0);
   // The next booking on each table in the coming three hours.
   const nextBooking = (tableId: string) =>
     bookings
@@ -103,22 +136,24 @@ function Floor({ now }: { now: number }) {
 
   return (
     <>
-      <div className="mute" style={{ marginBottom: 16 }}>
-        {byTable.size} of {plural(tables.length, "table")} in use · {plural(seated, "guest")}
-      </div>
-      <div className="floor">
+      {tables.length === 0 && <div className="empty">No tables yet. Add them in Setup, Tables.</div>}
+      <div className={`floor${tables.length <= 16 ? " roomy" : ""}`}>
         {tables.map((t) => {
           const o = byTable.get(t.id);
           const b = nextBooking(t.id);
           const want = wants(t.id);
           if (!o) {
             return (
-              <button key={t.id} className={`table${want ? " asks" : ""}`} onClick={() => (!day ? toast("Start the day on the Order screen first") : attend(t.id) || setSeat(t))}>
+              <button key={t.id} type="button" className={`table${want ? " asks" : ""}`} onClick={() => (!day ? toast("Start the day on the Order screen first") : attend(t.id) || setSeat(t))}>
                 <span className="t-name">{t.name}</span>
-                <div className="col" style={{ gap: 2 }}>
+                <div className="col tight">
                   {want && <span className="t-want">{want}</span>}
-                  {b && <span className="t-tag">Booked {clock(b.at, locale)} for {b.size}</span>}
-                  <span className="mute small">{plural(t.seats, "seat")} · free</span>
+                  {b && <span className="t-tag">Booked {clock(b.at, locale)}</span>}
+                  <span className="mute small">
+                    {b ? `for ${b.size} · ` : ""}
+                    {plural(t.seats, "seat")}
+                    {b ? "" : " · free"}
+                  </span>
                 </div>
               </button>
             );
@@ -141,12 +176,12 @@ function Floor({ now }: { now: number }) {
                       ? "Eating"
                       : "Seated";
           return (
-            <button key={t.id} className={`table ${o.billPrintedAt ? "bill" : "busy"}`} onClick={() => attend(t.id) || openOrder(o.id)}>
+            <button key={t.id} type="button" className={`table ${o.billPrintedAt ? "bill" : "busy"}`} onClick={() => attend(t.id) || openOrder(o.id)}>
               <div className="between" style={{ alignItems: "flex-start" }}>
                 <span className="t-name">{t.name}</span>
                 <span className="num small">{elapsedMin(o.createdAt, now)} min</span>
               </div>
-              <div className="col" style={{ gap: 2 }}>
+              <div className="col tight">
                 {want ? <span className="t-want">{want}</span> : <span className={`small ${readyAt.length && !o.billPrintedAt ? "strong" : ""}`}>{status}</span>}
                 <div className="between small t-foot">
                   <span className="mute">{plural(o.guests, "guest")}</span>
@@ -186,24 +221,39 @@ function SeatModal(props: { table: Table; booking?: Booking; onClose: () => void
     <Modal title={`Table ${props.table.name}`} sub={plural(props.table.seats, "seat")} onClose={props.onClose}>
       {b && (
         <div className="fire">
-          <span>
+          <span className="cut">
             Booked {clock(b.at, locale)} · {b.name}, {b.size}
           </span>
-          <button className="btn primary sm" onClick={() => props.onSeatBooking(b)}>
+          <button type="button" className="btn primary sm" onClick={() => props.onSeatBooking(b)}>
             Seat {b.name.split(" ")[0]}
           </button>
         </div>
       )}
-      <span className="label">How many guests?</span>
-      <div className="grid-pick">
-        {Array.from({ length: Math.max(props.table.seats, 8) }, (_, i) => i + 1).map((n) => (
-          <button key={n} type="button" className="choice num" onClick={() => props.onSeat(n)}>
-            {n}
-          </button>
-        ))}
-      </div>
+      <Field group label="How many guests?">
+        <div className="grid-pick">
+          {Array.from({ length: Math.max(props.table.seats, 8) }, (_, i) => i + 1).map((n) => (
+            <button key={n} type="button" className="choice num" onClick={() => props.onSeat(n)}>
+              {n}
+            </button>
+          ))}
+        </div>
+      </Field>
     </Modal>
   );
+}
+
+/** A whole row that can be pressed, with a button of its own inside it. */
+function pressable(run: () => void) {
+  return {
+    role: "button",
+    tabIndex: 0,
+    onClick: run,
+    onKeyDown: (e: KeyboardEvent) => {
+      if (e.target !== e.currentTarget || (e.key !== "Enter" && e.key !== " ")) return;
+      e.preventDefault();
+      run();
+    },
+  } as const;
 }
 
 function Bookings({ now }: { now: number }) {
@@ -212,10 +262,16 @@ function Bookings({ now }: { now: number }) {
   const locale = usePos((s) => s.settings.locale);
   const day = useCurrentDay();
   const { openOrder, me } = useSeat();
-  const [date, setDate] = useState(() => startOfDay(now));
   const [edit, setEdit] = useState<Booking | null>(null);
   const [seating, setSeating] = useState<Booking | null>(null);
   const today = startOfDay(now);
+  // Kept as "today" rather than as a date, so a screen left on overnight turns over by itself.
+  const [other, setOther] = useState<number | null>(null);
+  const date = other ?? today;
+  const step = (days: number) => {
+    const to = startOfDay(date + days * 86400_000 + 3600_000); // the hour is for the nights the clocks change
+    setOther(to === today ? null : to);
+  };
 
   const list = useMemo(
     () => bookings.filter((b) => b.status !== "waiting" && startOfDay(b.at) === date).sort((a, b) => a.at - b.at),
@@ -231,95 +287,138 @@ function Bookings({ now }: { now: number }) {
 
   // Every way of seating a booking passes through here, so none can skip the open-day check.
   function startSeating(b: Booking) {
-    if (day) setSeating(b);
-    else toast("Start the day on the Order screen first");
+    if (!day) return toast("Start the day on the Order screen first");
+    // It was given a table and that table is free: there is nothing left to ask.
+    const id = b.tableId ? usePos.getState().seatBooking(b.id, b.tableId, me.id) : null;
+    if (id) openOrder(id);
+    else setSeating(b);
   }
 
-  const dayLabel = date === today ? "Today" : date === today + 86400_000 ? "Tomorrow" : new Date(date).toLocaleDateString(locale, { weekday: "long", day: "numeric", month: "short" });
+  const dayLabel =
+    date === today
+      ? "Today"
+      : date === startOfDay(today + 90_000_000)
+        ? "Tomorrow"
+        : new Date(date).toLocaleDateString(locale, { weekday: "short", day: "numeric", month: "short" });
 
   return (
     <>
-      <div className="between wrap row" style={{ marginBottom: 20 }}>
-        <div className="row">
-          <button className="btn sm" onClick={() => setDate(startOfDay(date - 86400_000 + 3600_000))}>
-            Previous
+      <div className="day-pick">
+        <button type="button" className="btn sm" onClick={() => step(-1)}>
+          Previous
+        </button>
+        <span className="day-name" aria-live="polite">
+          {dayLabel}
+        </span>
+        <button type="button" className="btn sm" onClick={() => step(1)}>
+          Next
+        </button>
+        {date !== today && (
+          <button type="button" className="btn ghost sm" onClick={() => setOther(null)}>
+            Today
           </button>
-          <span className="strong" style={{ minWidth: 150, textAlign: "center" }}>{dayLabel}</span>
-          <button className="btn sm" onClick={() => setDate(startOfDay(date + 86400_000 + 3600_000))}>
-            Next
-          </button>
-          {date !== today && (
-            <button className="link" onClick={() => setDate(today)}>
-              back to today
-            </button>
-          )}
-        </div>
-        <div className="row">
-          {date === today && (
-            <button className="btn" onClick={() => setEdit(blank("waiting"))}>
-              Add to waitlist
-            </button>
-          )}
-          <button className="btn primary" onClick={() => setEdit(blank("booked"))}>
-            Add booking
-          </button>
-        </div>
+        )}
       </div>
 
-      {date === today && waiting.length > 0 && (
-        <div className="section" style={{ marginBottom: 28 }}>
-          <h2 className="h2">Waitlist</h2>
-          <div className="list">
-            {waiting.map((b) => {
-              const waited = elapsedMin(b.at, now);
-              return (
-                <div key={b.id} className="list-row" role="button" tabIndex={0} onClick={() => setEdit(b)}>
-                  <span className="num strong">{waited} min</span>
-                  <span>
-                    <span className="strong">{b.name || "Walk-in"}</span> <span className="mute">· {plural(b.size, "guest")}{b.quoteMin ? ` · quoted ${b.quoteMin} min` : ""}{b.phone ? ` · ${b.phone}` : ""}</span>
-                    {b.quoteMin && waited > b.quoteMin && <span className="tag inv" style={{ marginLeft: 8 }}>over quote</span>}
-                  </span>
-                  <button className="btn primary sm" onClick={(e) => { e.stopPropagation(); startSeating(b); }}>
-                    Seat
-                  </button>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      )}
-
-      <div className="section">
-        <div className="between">
-          <h2 className="h2">Bookings</h2>
-          <span className="mute small">{plural(list.length, "booking")} · {plural(covers, "guest")}</span>
-        </div>
-        {list.length === 0 ? (
-          <div className="empty">No bookings {date === today ? "today" : "on this day"}.</div>
-        ) : (
-          <div className="list">
-            {list.map((b) => {
-              const table = tables.find((t) => t.id === b.tableId);
-              const done = b.status !== "booked";
-              return (
-                <div key={b.id} className={`list-row${done ? " past" : ""}`} role="button" tabIndex={0} onClick={() => setEdit(b)}>
-                  <span className="num strong">{clock(b.at, locale)}</span>
-                  <span style={{ minWidth: 0 }}>
-                    <span className={done ? "" : "strong"}>{b.name}</span>
-                    <span className="mute"> · {plural(b.size, "guest")}{table ? ` · table ${table.name}` : ""}{b.note ? ` · ${b.note}` : ""}</span>
-                  </span>
-                  {b.status === "booked" && date === today ? (
-                    <button className="btn sm" onClick={(e) => { e.stopPropagation(); startSeating(b); }}>
-                      Seat
-                    </button>
-                  ) : (
-                    <span className="tag">{{ booked: "Booked", seated: "Seated", cancelled: "Cancelled", "no-show": "No-show", waiting: "Waiting" }[b.status]}</span>
-                  )}
-                </div>
-              );
-            })}
-          </div>
+      <div className="cols">
+        {date === today && (
+          <section className="section">
+            <div className="section-head">
+              <h2 className="h2">Waitlist</h2>
+              <button type="button" className="btn sm" aria-label="Add to waitlist" onClick={() => setEdit(blank("waiting"))}>
+                Add
+              </button>
+            </div>
+            {waiting.length === 0 ? (
+              <div className="mute">Nobody is waiting.</div>
+            ) : (
+              <div className="list">
+                {waiting.map((b) => {
+                  const waited = elapsedMin(b.at, now);
+                  const over = !!b.quoteMin && waited > b.quoteMin;
+                  return (
+                    <div key={b.id} className="list-row" {...pressable(() => setEdit(b))}>
+                      <span className="num strong">{waited} min</span>
+                      <span style={{ minWidth: 0 }}>
+                        <span className="strong">{b.name || "Walk-in"}</span>
+                        <span className="row-note">
+                          {plural(b.size, "guest")}
+                          {b.quoteMin ? ` · quoted ${b.quoteMin} min` : ""}
+                          {b.phone ? ` · ${b.phone}` : ""}
+                          {over && <span className="strong"> · over</span>}
+                        </span>
+                      </span>
+                      <button
+                        type="button"
+                        className={`btn sm${over ? " primary" : ""}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          startSeating(b);
+                        }}
+                      >
+                        Seat
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
         )}
+
+        <section className="section">
+          <div className="section-head">
+            <h2 className="h2">
+              Bookings
+              {list.length > 0 && (
+                <span className="mute small" style={{ fontWeight: 400 }}>
+                  {" "}
+                  {list.length} · {plural(covers, "guest")}
+                </span>
+              )}
+            </h2>
+            <button type="button" className="btn sm" aria-label="Add booking" onClick={() => setEdit(blank("booked"))}>
+              Add
+            </button>
+          </div>
+          {list.length === 0 ? (
+            <div className="mute">None {date === today ? "today" : "on this day"}.</div>
+          ) : (
+            <div className="list">
+              {list.map((b) => {
+                const table = tables.find((t) => t.id === b.tableId);
+                const done = b.status !== "booked";
+                return (
+                  <div key={b.id} className={`list-row${done ? " past" : ""}`} {...pressable(() => setEdit(b))}>
+                    <span className="num strong">{clock(b.at, locale)}</span>
+                    <span style={{ minWidth: 0 }}>
+                      <span className={done ? "" : "strong"}>{b.name}</span>
+                      <span className="row-note">
+                        {plural(b.size, "guest")}
+                        {table ? ` · table ${table.name}` : ""}
+                        {b.note ? ` · ${b.note}` : ""}
+                      </span>
+                    </span>
+                    {b.status === "booked" && date === today ? (
+                      <button
+                        type="button"
+                        className="btn sm"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          startSeating(b);
+                        }}
+                      >
+                        Seat
+                      </button>
+                    ) : (
+                      done && <span className="small">{{ booked: "", seated: "Seated", cancelled: "Cancelled", "no-show": "No-show", waiting: "Waiting" }[b.status]}</span>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
       </div>
 
       {edit && <BookingModal booking={edit} onClose={() => setEdit(null)} onSeat={(b) => { setEdit(null); startSeating(b); }} />}
@@ -352,9 +451,9 @@ function PickTable({ booking, onClose, onPick }: { booking: Booking; onClose: ()
       ) : (
         <div className="grid-pick">
           {[...fits, ...free.filter((t) => !fits.includes(t))].map((t) => (
-            <button key={t.id} type="button" className={`choice${t.id === booking.tableId ? " on" : ""}`} style={t.seats < booking.size ? { opacity: 0.5 } : undefined} onClick={() => onPick(t.id)}>
+            <button key={t.id} type="button" className={`choice${t.id === booking.tableId ? " on" : ""}`} style={t.seats < booking.size ? { opacity: 0.5 } : undefined} aria-label={`Table ${t.name}, ${plural(t.seats, "seat")}`} onClick={() => onPick(t.id)}>
               {t.name}
-              <span className="small mute" style={{ display: "block", fontSize: 10 }}>{plural(t.seats, "seat")}</span>
+              <span>{plural(t.seats, "seat")}</span>
             </button>
           ))}
         </div>
@@ -368,10 +467,11 @@ function BookingModal({ booking, onClose, onSeat }: { booking: Booking; onClose:
   const guests = usePos((s) => s.guests);
   const exists = usePos((s) => s.bookings.some((b) => b.id === booking.id));
   const [b, setB] = useState<Booking>(booking);
+  const [big, setBig] = useState(booking.size > 10 ? String(booking.size) : ""); // a party larger than the buttons go to
   const waitlist = b.status === "waiting";
   const d = new Date(b.at);
   const dateValue = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-  const timeValue = d.toTimeString().slice(0, 5);
+  const timeValue = hhmm(b.at);
   const known = b.phone.trim() ? guests.find((g) => samePhone(g.phone, b.phone)) : undefined;
   const all = usePos((s) => s.bookings);
   // Another booking on the same table within two hours either side.
@@ -387,12 +487,86 @@ function BookingModal({ booking, onClose, onSeat }: { booking: Booking; onClose:
   }
 
   const editable = b.status === "booked" || b.status === "waiting";
+  const here = waitlist || startOfDay(booking.at) <= startOfDay(timeNow()); // nobody is seated for tomorrow
+  const keep = () => act.saveBooking({ ...b, name: b.name.trim(), phone: b.phone.trim(), note: b.note.trim() }, booking);
+
+  /** Takes it off the list, with the way back in the message. */
+  function end(status: Booking["status"], says: string) {
+    const before = b.status;
+    act.setBookingStatus(b.id, status);
+    onClose();
+    toast(says, { label: "Undo", run: () => usePos.getState().setBookingStatus(b.id, before) });
+  }
 
   return (
-    <Modal title={exists ? b.name || "Booking" : waitlist ? "Add to waitlist" : "New booking"} onClose={onClose}>
-      <div className="form" style={{ gridTemplateColumns: "1fr 1fr" }}>
+    <Modal
+      enter
+      title={exists ? b.name || (waitlist ? "Walk-in" : "Booking") : waitlist ? "Add to waitlist" : "New booking"}
+      onClose={onClose}
+      foot={
+        editable ? (
+          <>
+            {exists && (
+              <>
+                <Menu
+                  label="More"
+                  className="lg"
+                  items={
+                    waitlist
+                      ? [{ label: "Remove from the waitlist", run: () => end("cancelled", "Removed from the waitlist") }]
+                      : [
+                          { label: "Did not come", run: () => end("no-show", "Marked as a no-show") },
+                          { label: "Cancel booking", run: () => end("cancelled", "Booking cancelled") },
+                        ]
+                  }
+                />
+                {here && (
+                  <button
+                    type="button"
+                    className="btn lg"
+                    onClick={() => {
+                      keep(); // any change made here goes with them to the table
+                      onSeat(b);
+                    }}
+                  >
+                    Seat now
+                  </button>
+                )}
+              </>
+            )}
+            <button
+              type="button"
+              className="btn primary lg"
+              disabled={!waitlist && !b.name.trim()}
+              onClick={() => {
+                keep();
+                toast(exists ? "Saved" : waitlist ? "Added to the waitlist" : "Booking saved");
+                onClose();
+              }}
+            >
+              Save
+            </button>
+          </>
+        ) : (
+          b.status !== "seated" && (
+            <button
+              type="button"
+              className="btn primary lg"
+              onClick={() => {
+                act.setBookingStatus(b.id, b.quoteMin != null ? "waiting" : "booked");
+                onClose();
+              }}
+            >
+              Restore
+            </button>
+          )
+        )
+      }
+    >
+      {!editable && <div className="note">This booking is {b.status === "no-show" ? "marked as a no-show" : b.status}.</div>}
+      <div className="form">
         <Field label="Name">
-          <input className="input" autoFocus={!exists} value={b.name} onChange={(e) => setB({ ...b, name: e.target.value })} />
+          <input className="input" autoFocus={!exists && typing()} value={b.name} onChange={(e) => setB({ ...b, name: e.target.value })} />
         </Field>
         <Field label="Phone">
           <input className="input" inputMode="tel" value={b.phone} onChange={(e) => setB({ ...b, phone: e.target.value })} />
@@ -404,27 +578,37 @@ function BookingModal({ booking, onClose, onSeat }: { booking: Booking; onClose:
             {known.note ? ` · ${known.note}` : ""}
           </div>
         )}
-        <div className="col full">
-          <span className="label">Guests</span>
-          <div className="choices">
-            {Array.from({ length: 12 }, (_, i) => i + 1).map((n) => (
-              <button key={n} type="button" className={`choice num${b.size === n ? " on" : ""}`} style={{ minWidth: 44 }} onClick={() => setB({ ...b, size: n })}>
+        <Field label="Guests" className="full" group>
+          <div className="choices six">
+            {Array.from({ length: 10 }, (_, i) => i + 1).map((n) => (
+              <button key={n} type="button" className={`choice num${b.size === n && !big ? " on" : ""}`} onClick={() => (setBig(""), setB({ ...b, size: n }))}>
                 {n}
               </button>
             ))}
+            <input
+              className="input num"
+              inputMode="numeric"
+              aria-label="A larger party"
+              placeholder="More"
+              value={big}
+              onChange={(e) => {
+                const typed = e.target.value.replace(/\D/g, "").slice(0, 3);
+                setBig(typed);
+                setB({ ...b, size: Number(typed) || 2 });
+              }}
+            />
           </div>
-        </div>
+        </Field>
         {waitlist ? (
-          <div className="col full">
-            <span className="label">Wait quoted</span>
-            <div className="choices">
+          <Field label="Wait quoted, in minutes" className="full" group>
+            <div className="choices six">
               {[5, 10, 15, 20, 30, 45].map((n) => (
-                <button key={n} type="button" className={`choice${b.quoteMin === n ? " on" : ""}`} onClick={() => setB({ ...b, quoteMin: n })}>
-                  {n} min
+                <button key={n} type="button" className={`choice num${b.quoteMin === n ? " on" : ""}`} onClick={() => setB({ ...b, quoteMin: n })}>
+                  {n}
                 </button>
               ))}
             </div>
-          </div>
+          </Field>
         ) : (
           <>
             <Field label="Date">
@@ -454,48 +638,6 @@ function BookingModal({ booking, onClose, onSeat }: { booking: Booking; onClose:
           <input className="input" value={b.note} onChange={(e) => setB({ ...b, note: e.target.value })} placeholder="e.g. birthday, high chair" />
         </Field>
       </div>
-      {editable ? (
-        <div className="col">
-          <button
-            className="btn primary lg"
-            disabled={!waitlist && !b.name.trim()}
-            onClick={() => {
-              act.saveBooking({ ...b, name: b.name.trim(), phone: b.phone.trim(), note: b.note.trim() }, booking);
-              toast(waitlist ? "Added to the waitlist" : "Booking saved");
-              onClose();
-            }}
-          >
-            Save
-          </button>
-          {exists && (
-            <div className="row wrap" style={{ justifyContent: "space-between" }}>
-              <button
-                className="btn"
-                onClick={() => {
-                  // Keep any edits made here before seating.
-                  act.saveBooking({ ...b, name: b.name.trim(), phone: b.phone.trim(), note: b.note.trim() }, booking);
-                  onSeat(b);
-                }}
-              >
-                Seat now
-              </button>
-              {!waitlist && <button className="btn ghost" onClick={() => { act.setBookingStatus(b.id, "no-show"); onClose(); }}>Did not come</button>}
-              <button className="btn ghost" onClick={() => { act.setBookingStatus(b.id, "cancelled"); onClose(); toast(waitlist ? "Removed from the waitlist" : "Booking cancelled"); }}>
-                {waitlist ? "Remove" : "Cancel booking"}
-              </button>
-            </div>
-          )}
-        </div>
-      ) : (
-        <div className="row">
-          <span className="mute grow">This booking is {b.status === "no-show" ? "marked as a no-show" : b.status}.</span>
-          {b.status !== "seated" && (
-            <button className="btn" onClick={() => { act.setBookingStatus(b.id, b.quoteMin != null ? "waiting" : "booked"); onClose(); }}>
-              Restore
-            </button>
-          )}
-        </div>
-      )}
     </Modal>
   );
 }

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { now } from "@/lib/clock";
+import { download } from "@/lib/csv";
 import { useDevice } from "@/lib/device";
 import { askVenue, filedDay, filedDays, leaveVenue, openWelcome, shareVenue, useLink, venueInfo } from "@/lib/engine";
 import { DEMO } from "@/lib/mode";
@@ -10,7 +11,7 @@ import { useMe, useNow } from "@/lib/session";
 import { usePos } from "@/lib/store";
 import { approve } from "./Approval";
 import { QrCode } from "./QrCode";
-import { Modal, Seg, toast } from "./ui";
+import { Field, Group, Modal, Seg, toast } from "./ui";
 import { RecoveryCode } from "./Welcome";
 
 interface Linked {
@@ -31,21 +32,15 @@ export default function Devices() {
   return (
     <>
       <LinkedDevices />
-      <div className="group">
-        <h2 className="h2">This screen</h2>
-        <Seg value={theme} onChange={setTheme} options={[{ value: "light", label: "Light" }, { value: "dark", label: "Dark" }]} />
-        <span className="mute small">Dark suits a kitchen screen. This only changes this device.</span>
-        <div>
-          <a className="btn" href="/kitchen" target="_blank" rel="noreferrer">
-            Open the kitchen screen in a new window
-          </a>
-        </div>
-      </div>
-      <div className="group">
-        <h2 className="h2">Lock when idle</h2>
-        <Seg<number> value={autoLock} onChange={setAutoLock} options={[{ value: 0, label: "Never" }, ...[1, 2, 5, 10].map((n) => ({ value: n, label: `${n} min` }))]} />
-        <span className="mute small">On a shared till, the next person signs in with their own PIN. The kitchen screen never locks.</span>
-      </div>
+      <Group title="This screen" note="Dark suits a kitchen. It only changes this device.">
+        <Seg label="Colours" value={theme} onChange={setTheme} options={[{ value: "light", label: "Light" }, { value: "dark", label: "Dark" }]} />
+        <a className="btn" href="/kitchen" target="_blank" rel="noreferrer">
+          Open the kitchen screen in a new window
+        </a>
+      </Group>
+      <Group title="Lock when idle" note="On a shared till, the next person signs in with their own PIN. The kitchen screen never locks.">
+        <Seg<number> label="Lock when idle" value={autoLock} onChange={setAutoLock} options={[{ value: 0, label: "Never" }, ...[1, 2, 5, 10].map((n) => ({ value: n, label: `${n} min` }))]} />
+      </Group>
       <DataGroup />
     </>
   );
@@ -87,22 +82,18 @@ function LinkedDevices() {
 
   if (!venue) {
     return (
-      <div className="group">
-        <h2 className="h2">Use more than one device</h2>
+      <Group title="Use more than one device" note="Take orders on a phone, cook from a tablet, pay at the till. Every device shows the same thing within a second.">
         {available === false ? (
-          <span className="mute small">Everything is kept in this browser. Windows on this device stay in step with each other. Linking other devices is not switched on for this server yet.</span>
+          <div className="mute">Linking other devices is not switched on for this server yet. Everything is kept in this browser, and windows on this device stay in step with each other.</div>
         ) : (
           <>
-            <span className="mute small">Take orders on a phone, cook from a tablet, pay at the till. Every device shows the same thing within a second, and keeps working if the internet drops.</span>
-            <div>
-              <button className="btn primary" disabled={busy || available === null} onClick={() => void share()}>
-                {busy ? "Getting ready" : "Link another device"}
-              </button>
-            </div>
-            {available === null && <span className="mute small">This needs the internet.</span>}
+            <button type="button" className="btn primary" disabled={busy || available === null} onClick={() => void share()}>
+              {busy ? "Getting ready" : "Link another device"}
+            </button>
+            {available === null && <div className="mute small">This needs the internet.</div>}
           </>
         )}
-      </div>
+      </Group>
     );
   }
 
@@ -116,37 +107,34 @@ function LinkedDevices() {
   };
 
   return (
-    <div className="group">
-      <div className="between">
-        <h2 className="h2">Linked devices</h2>
-        <button className="btn primary" disabled={!online} onClick={() => setLinking(true)}>
-          Link another device
-        </button>
-      </div>
-      {!online && <span className="mute small">No internet right now. This till keeps working and catches up by itself.</span>}
+    <Group title="Linked devices" note={online ? "Everything here is shared between them. Each keeps working if the internet drops." : "No internet right now. This till keeps working and catches up by itself."}>
       <div className="list">
         {(list ?? []).map((d) => (
-          <button key={d.id} className="list-row two" onClick={() => setEdit(d)}>
+          <button key={d.id} type="button" className="list-row two" onClick={() => setEdit(d)}>
             <span>{d.name}</span>
             <span className="mute small">{ago(d)}</span>
           </button>
         ))}
       </div>
-      {!DEMO && (
-        <div>
+      <div className="row wrap">
+        <button type="button" className="btn primary" disabled={!online} onClick={() => setLinking(true)}>
+          Link another device
+        </button>
+        {!DEMO && (
           <button
-            className="btn sm"
+            type="button"
+            className="btn"
             disabled={!online}
             onClick={async () => {
-              const ok = await approve({ title: "Make a new recovery code?", detail: "The old one stops working.", reasons: [], needManager: true, confirm: true, okLabel: "Make a new code", me });
+              const ok = await approve({ title: "Make a new recovery code?", detail: "The old one stops working.", reasons: [], needManager: true, confirm: true, okLabel: "Make a new code", hold: 900, me });
               if (!ok) return;
               await askVenue<{ recovery: string }>({ do: "recovery" }).then((r) => setRecovery(r.recovery), sorry);
             }}
           >
             New recovery code
           </button>
-        </div>
-      )}
+        )}
+      </div>
 
       {linking && (
         <LinkModal
@@ -159,11 +147,16 @@ function LinkedDevices() {
         />
       )}
       {recovery && !linking && (
-        <Modal title="Recovery code" onClose={() => setRecovery(null)}>
+        <Modal
+          title="Recovery code"
+          onClose={() => setRecovery(null)}
+          foot={
+            <button type="button" className="btn primary lg" onClick={() => setRecovery(null)}>
+              I have kept it safe
+            </button>
+          }
+        >
           <RecoveryCode code={recovery} business={name} />
-          <button className="btn primary lg" onClick={() => setRecovery(null)}>
-            I have kept it safe
-          </button>
         </Modal>
       )}
       {edit && (
@@ -176,7 +169,7 @@ function LinkedDevices() {
           }}
         />
       )}
-    </div>
+    </Group>
   );
 }
 
@@ -186,7 +179,7 @@ function LinkModal({ known, onClose, onJoined }: { known: Linked[] | null; onClo
   const [error, setError] = useState("");
   const [before, setBefore] = useState<Set<string> | null>(known ? new Set(known.map((d) => d.id)) : null);
   const time = useNow(1000);
-  const left = code ? Math.max(0, Math.ceil((code.until - time) / 60_000)) : 0;
+  const left = code ? Math.max(1, Math.round((code.until - time) / 60_000)) : 0;
   const over = !!code && code.until <= time;
 
   const fresh = useCallback(() => {
@@ -221,7 +214,18 @@ function LinkModal({ known, onClose, onJoined }: { known: Linked[] | null; onClo
 
   const link = typeof location === "undefined" ? "" : `${location.origin}/join`;
   return (
-    <Modal title="Link another device" sub="Point the other device's camera at this." onClose={onClose}>
+    <Modal
+      title="Link another device"
+      sub="Point the other device's camera at this."
+      onClose={onClose}
+      foot={
+        (error || over) && (
+          <button type="button" className="btn primary lg" onClick={fresh}>
+            Make a new code
+          </button>
+        )
+      }
+    >
       {error ? (
         <div className="note">{error}</div>
       ) : !code ? (
@@ -231,7 +235,7 @@ function LinkModal({ known, onClose, onJoined }: { known: Linked[] | null; onClo
       ) : (
         <>
           <QrCode text={`${link}?code=${code.code}`} size={208} label="Code to link another device" />
-          <div className="col" style={{ gap: 4, textAlign: "center" }}>
+          <div className="col tight" style={{ textAlign: "center" }}>
             <div className="mute small">
               Or open <span className="strong">{link.replace(/^https?:\/\//, "")}</span> on it and type
             </div>
@@ -239,11 +243,6 @@ function LinkModal({ known, onClose, onJoined }: { known: Linked[] | null; onClo
             <div className="mute small">Works for {plural(left, "more minute", "more minutes")}</div>
           </div>
         </>
-      )}
-      {(error || over) && (
-        <button className="btn primary lg" onClick={fresh}>
-          Make a new code
-        </button>
       )}
     </Modal>
   );
@@ -260,44 +259,48 @@ function DeviceModal({ device, onClose, onChange }: { device: Linked; onClose: (
     setBusy(false);
   }
 
+  async function remove() {
+    const waiting = useLink.getState().waiting;
+    const ok = await approve({
+      title: device.me ? "Remove this device?" : `Remove ${device.name}?`,
+      detail: device.me
+        ? waiting
+          ? `${plural(waiting, "change")} made here ${waiting === 1 ? "has" : "have"} not been sent yet and will be lost.`
+          : "The restaurant's data is cleared from it. Everything stays on your other devices and online."
+        : "It stops showing your restaurant straight away. You can link it again later.",
+      reasons: [],
+      needManager: true,
+      confirm: true,
+      okLabel: "Remove",
+      hold: 1000,
+      me,
+    });
+    if (!ok) return;
+    if (!device.me) return run({ do: "remove", id: device.id });
+    setBusy(true);
+    await leaveVenue().catch(sorry);
+    setBusy(false);
+  }
+
   return (
-    <Modal title={device.me ? "This device" : "Linked device"} sub={`Linked ${new Date(device.createdAt).toLocaleDateString()}`} onClose={onClose}>
-      <label className="field">
-        <span className="label">Name</span>
-        <input className="input" maxLength={60} placeholder="e.g. Kitchen tablet" value={name} onChange={(e) => setName(e.target.value)} />
-      </label>
-      <div className="row">
-        <button
-          className="btn lg"
-          disabled={busy}
-          onClick={async () => {
-            const waiting = useLink.getState().waiting;
-            const ok = await approve({
-              title: device.me ? "Remove this device?" : `Remove ${device.name}?`,
-              detail: device.me
-                ? waiting
-                  ? `${plural(waiting, "change")} made here ${waiting === 1 ? "has" : "have"} not been sent yet and will be lost.`
-                  : "The restaurant's data is cleared from it. Everything stays on your other devices and online."
-                : "It stops showing your restaurant straight away. You can link it again later.",
-              reasons: [],
-              needManager: true,
-              confirm: true,
-              okLabel: "Remove",
-              me,
-            });
-            if (!ok) return;
-            if (!device.me) return run({ do: "remove", id: device.id });
-            setBusy(true);
-            await leaveVenue().catch(sorry);
-            setBusy(false);
-          }}
-        >
-          Remove
-        </button>
-        <button className="btn primary lg grow" disabled={busy || !name.trim()} onClick={() => (name.trim() === device.name ? onClose() : void run({ do: "rename", id: device.id, name: name.trim() }))}>
-          Save
-        </button>
-      </div>
+    <Modal
+      title={device.me ? "This device" : "Linked device"}
+      sub={`Linked ${new Date(device.createdAt).toLocaleDateString()}`}
+      onClose={onClose}
+      foot={
+        <>
+          <button type="button" className="btn lg" disabled={busy} onClick={() => void remove()}>
+            Remove
+          </button>
+          <button type="button" className="btn primary lg" disabled={busy || !name.trim()} onClick={() => (name.trim() === device.name ? onClose() : void run({ do: "rename", id: device.id, name: name.trim() }))}>
+            Save
+          </button>
+        </>
+      }
+    >
+      <Field label="Name">
+        <input className="input" maxLength={60} placeholder="Kitchen tablet" value={name} onChange={(e) => setName(e.target.value)} />
+      </Field>
     </Modal>
   );
 }
@@ -326,45 +329,43 @@ function DataGroup() {
       setBusy(false);
       return sorry(e);
     }
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(new Blob([JSON.stringify(out, null, 2)], { type: "application/json" }));
-    a.download = `pos-export-${new Date(now()).toISOString().slice(0, 10)}.json`;
-    a.click();
-    URL.revokeObjectURL(a.href);
+    download(`pos-export-${new Date(now()).toISOString().slice(0, 10)}.json`, new Blob([JSON.stringify(out, null, 2)], { type: "application/json" }));
     setBusy(false);
   }
 
   return (
-    <div className="group">
-      <h2 className="h2">Data</h2>
-      <span className="mute small">
-        {venue
+    <Group
+      title="Data"
+      note={
+        venue
           ? "Saved online and on each linked device. Days older than two weeks of trading are kept online only, without guests' names and numbers."
-          : "Everything is stored in this browser, so the till keeps working without internet. Clearing the browser's data would erase it."}
-      </span>
+          : "Everything is stored in this browser, so the till keeps working without internet. Clearing the browser's data would erase it."
+      }
+    >
       <div className="row wrap">
-        <button className="btn" disabled={busy} onClick={() => void exportData()}>
+        <button type="button" className="btn" disabled={busy} onClick={() => void exportData()}>
           {busy ? "Getting everything" : "Export all data"}
         </button>
         {demo && !venue && !DEMO && (
-          <button className="btn" onClick={openWelcome}>
+          <button type="button" className="btn" onClick={openWelcome}>
             Set up my own restaurant
           </button>
         )}
         {demo && !venue && (
-            <button
-              className="btn"
-              onClick={async () => {
-                const ok = await approve({ title: "Reset to the demo restaurant?", detail: "Every order, menu change and setting on this device is replaced.", reasons: [], needManager: true, confirm: true, okLabel: "Reset", me });
-                if (!ok) return;
-                usePos.getState().resetDemo();
-                toast("Demo data restored");
-              }}
-            >
-              Reset demo data
-            </button>
+          <button
+            type="button"
+            className="btn"
+            onClick={async () => {
+              const ok = await approve({ title: "Reset to the demo restaurant?", detail: "Every order, menu change and setting on this device is replaced.", reasons: [], needManager: true, confirm: true, okLabel: "Reset", hold: 1000, me });
+              if (!ok) return;
+              usePos.getState().resetDemo();
+              toast("Demo data restored");
+            }}
+          >
+            Reset demo data
+          </button>
         )}
       </div>
-    </div>
+    </Group>
   );
 }
